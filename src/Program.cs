@@ -135,6 +135,7 @@ internal static class Program
             AlertReset = true,
         };
         settings.SetEnabled("grokbuild", false);
+        settings.SetSelectedBucket("antigravity", "gemini_w");
 
         const float scale = 1.5f;
         var darkUsage = FlyoutPanel.Render(new FlyoutState(FlyoutTab.Usage, sample, configurable, settings, true, null, now), scale, false, 1600, acrylic: true).Bitmap;
@@ -145,11 +146,10 @@ internal static class Program
 
         int tbH = (int)(48 * scale);
         var styles = Enum.GetValues<TaskbarStyle>();
-        var layouts = Enum.GetValues<StripLayout>();
-        var darkSideStrips = styles.Select(st => StripRenderer.Render(sample, st, StripLayout.SideBySide, DisplayMagnitude.Left, tbH, false, 1).Bitmap).ToArray();
-        var darkStackStrips = styles.Select(st => StripRenderer.Render(sample, st, StripLayout.Stacked, DisplayMagnitude.Left, tbH, false, 1).Bitmap).ToArray();
-        var lightSideStrips = styles.Select(st => StripRenderer.Render(sample, st, StripLayout.SideBySide, DisplayMagnitude.Left, tbH, true, 1).Bitmap).ToArray();
-        var lightStackStrips = styles.Select(st => StripRenderer.Render(sample, st, StripLayout.Stacked, DisplayMagnitude.Left, tbH, true, 1).Bitmap).ToArray();
+        var darkSideStrips = styles.Select(st => StripRenderer.Render(sample, st, StripLayout.SideBySide, DisplayMagnitude.Left, settings, tbH, false, 1).Bitmap).ToArray();
+        var darkStackStrips = styles.Select(st => StripRenderer.Render(sample, st, StripLayout.Stacked, DisplayMagnitude.Left, settings, tbH, false, 1).Bitmap).ToArray();
+        var lightSideStrips = styles.Select(st => StripRenderer.Render(sample, st, StripLayout.SideBySide, DisplayMagnitude.Left, settings, tbH, true, 1).Bitmap).ToArray();
+        var lightStackStrips = styles.Select(st => StripRenderer.Render(sample, st, StripLayout.Stacked, DisplayMagnitude.Left, settings, tbH, true, 1).Bitmap).ToArray();
 
         try
         {

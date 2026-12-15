@@ -8,7 +8,7 @@ namespace BarTab;
 internal sealed class Controller : Win32Window, IDisposable
 {
     private const int CmdOpen = 1, CmdRefresh = 2, CmdSettings = 3, CmdStartup = 4, CmdTray = 5, CmdStrip = 6, CmdExit = 7;
-    private const int CmdStyleFirst = 10, CmdMonitorAll = 20, CmdMonitorFirst = 21, CmdLayoutFirst = 40;
+    private const int CmdStyleFirst = 10, CmdMonitorAll = 20, CmdMonitorFirst = 21, CmdLayoutFirst = 40, CmdBucketFirst = 200;
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValue = "BarTab";
 
@@ -239,6 +239,12 @@ internal sealed class Controller : Win32Window, IDisposable
                     OnUsageChanged();
                 }
                 return;
+            case "bucket":
+                if (!string.IsNullOrEmpty(arg))
+                {
+                    CycleProviderBucket(arg);
+                }
+                return;
             case "mag":
                 _settings.Magnitude = arg == "used" ? DisplayMagnitude.Used : DisplayMagnitude.Left;
                 _settings.Save();
@@ -286,6 +292,29 @@ internal sealed class Controller : Win32Window, IDisposable
                 ApplyToggle(arg);
                 return;
         }
+    }
+
+    private void CycleProviderBucket(string providerKey)
+    {
+        var snap = _snapshots.FirstOrDefault(p => string.Equals(p.Key, providerKey, StringComparison.OrdinalIgnoreCase));
+        if (snap is null || snap.Windows.Count == 0)
+        {
+            _settings.SetSelectedBucket(providerKey, null);
+            _settings.Save();
+            OnUsageChanged();
+            return;
+        }
+
+        // Cycle: Auto (null) -> window[0] -> window[1] -> ... -> Auto
+        var choices = new List<string?> { null };
+        foreach (var w in snap.Windows) choices.Add(w.Id);
+
+        string? current = _settings.GetSelectedBucket(providerKey);
+        int idx = choices.FindIndex(c => string.Equals(c, current, StringComparison.OrdinalIgnoreCase));
+        int nextIdx = idx < 0 ? 0 : (idx + 1) % choices.Count;
+        _settings.SetSelectedBucket(providerKey, choices[nextIdx]);
+        _settings.Save();
+        OnUsageChanged();
     }
 
     private void ApplyToggle(string? key)
@@ -565,7 +594,9 @@ internal sealed class Controller : Win32Window, IDisposable
         var menu = Native.CreatePopupMenu();
         var styleMenu = Native.CreatePopupMenu();
         var layoutMenu = Native.CreatePopupMenu();
+        var bucketMenu = Native.CreatePopupMenu();
         var monitorMenu = Native.CreatePopupMenu();
+        var bucketCommands = new Dictionary<int, (string ProviderKey, string? BucketId)>();
         try
         {
             Native.AppendMenuW(menu, Native.MF_STRING, (UIntPtr)CmdOpen, "Open Bar Tab");
@@ -584,6 +615,40 @@ internal sealed class Controller : Win32Window, IDisposable
             Native.AppendMenuW(layoutMenu, Native.MF_STRING, (UIntPtr)(CmdLayoutFirst + (int)StripLayout.Stacked), "Stacked");
             Native.CheckMenuRadioItem(layoutMenu, CmdLayoutFirst, CmdLayoutFirst + 1, (uint)(CmdLayoutFirst + (int)_settings.StripLayout), Native.MF_BYCOMMAND);
             Native.AppendMenuW(menu, Native.MF_POPUP, (UIntPtr)(ulong)layoutMenu, "Layout");
+
+            // Per-provider taskbar bucket selector (only providers with multiple windows or an existing override).
+            int nextBucketCmd = CmdBucketFirst;
+            var multiProviders = _snapshots.Where(s => s.Windows.Count > 1 || _settings.GetSelectedBucket(s.Key) is not null).ToList();
+            if (multiProviders.Count > 0)
+            {
+                foreach (var snap in multiProviders)
+                {
+                    var sub = Native.CreatePopupMenu();
+                    int firstId = nextBucketCmd;
+                    string? selId = _settings.GetSelectedBucket(snap.Key);
+                    int checkedId = firstId;
+
+                    Native.AppendMenuW(sub, Native.MF_STRING, (UIntPtr)nextBucketCmd, "Auto");
+                    bucketCommands[nextBucketCmd++] = (snap.Key, null);
+
+                    foreach (var w in snap.Windows)
+                    {
+                        int id = nextBucketCmd++;
+                        Native.AppendMenuW(sub, Native.MF_STRING, (UIntPtr)id, w.Label.Replace("&", "&&"));
+                        bucketCommands[id] = (snap.Key, w.Id);
+                        if (string.Equals(selId, w.Id, StringComparison.OrdinalIgnoreCase))
+                            checkedId = id;
+                    }
+                    Native.CheckMenuRadioItem(sub, (uint)firstId, (uint)(nextBucketCmd - 1), (uint)checkedId, Native.MF_BYCOMMAND);
+                    Native.AppendMenuW(bucketMenu, Native.MF_POPUP, (UIntPtr)(ulong)sub, snap.Name.Replace("&", "&&"));
+                }
+                Native.AppendMenuW(menu, Native.MF_POPUP, (UIntPtr)(ulong)bucketMenu, "Taskbar bucket");
+            }
+            else
+            {
+                Native.DestroyMenu(bucketMenu);
+                bucketMenu = IntPtr.Zero;
+            }
 
             var monitors = _taskbars.ToList();
             Native.AppendMenuW(monitorMenu, Native.MF_STRING, (UIntPtr)CmdMonitorAll, "All monitors");
@@ -645,6 +710,11 @@ internal sealed class Controller : Win32Window, IDisposable
                     break;
                 case >= CmdLayoutFirst and <= CmdLayoutFirst + 1:
                     _settings.StripLayout = (StripLayout)(cmd - CmdLayoutFirst);
+                    _settings.Save();
+                    OnUsageChanged();
+                    break;
+                case >= CmdBucketFirst when bucketCommands.TryGetValue(cmd, out var pick):
+                    _settings.SetSelectedBucket(pick.ProviderKey, pick.BucketId);
                     _settings.Save();
                     OnUsageChanged();
                     break;
@@ -892,7 +962,7 @@ internal sealed class Controller : Win32Window, IDisposable
             List<StripCell>? freshCells = null;
             if (key != _rendered)
             {
-                var r = StripRenderer.Render(providers, key.Item2, key.Item3, key.Item4, tb.Height, key.Item5, _hover);
+                var r = StripRenderer.Render(providers, key.Item2, key.Item3, key.Item4, _owner.Settings, tb.Height, key.Item5, _hover);
                 fresh = r.Bitmap;
                 freshCells = r.Cells;
             }

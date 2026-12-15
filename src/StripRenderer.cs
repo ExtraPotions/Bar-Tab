@@ -16,6 +16,7 @@ internal static class StripRenderer
         public required float S;
         public required bool Light;
         public required DisplayMagnitude Magnitude;
+        public required Settings Settings;
         public required Color Fg, Track, MutedFg;
         public required StringFormat Center, Left;
         private readonly Dictionary<float, Font> _fonts = new();
@@ -56,9 +57,19 @@ internal static class StripRenderer
 
     public static (Bitmap Bitmap, List<StripCell> Cells) Render(
         IReadOnlyList<ProviderSnapshot> providers,
+        Settings settings,
+        int height,
+        bool light,
+        int hoverIndex,
+        int activeIndex = -1) =>
+        Render(providers, settings.TaskbarStyle, settings.StripLayout, settings.Magnitude, settings, height, light, hoverIndex, activeIndex);
+
+    public static (Bitmap Bitmap, List<StripCell> Cells) Render(
+        IReadOnlyList<ProviderSnapshot> providers,
         TaskbarStyle style,
         StripLayout layout,
         DisplayMagnitude magnitude,
+        Settings settings,
         int height,
         bool light,
         int hoverIndex,
@@ -69,7 +80,7 @@ internal static class StripRenderer
         using var pg = Graphics.FromImage(probe);
         pg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         Color fg = light ? Color.FromArgb(26, 26, 26) : Color.White;
-        using var measure = NewCtx(pg, s, light, magnitude, fg);
+        using var measure = NewCtx(pg, s, light, magnitude, settings, fg);
 
         var badges = ComputeDuplicateIndices(providers);
         var cells = providers.Count == 0
@@ -86,7 +97,7 @@ internal static class StripRenderer
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        using var ctx = NewCtx(g, s, light, magnitude, fg);
+        using var ctx = NewCtx(g, s, light, magnitude, settings, fg);
 
         for (int i = 0; i < cells.Count; i++)
         {
@@ -118,12 +129,13 @@ internal static class StripRenderer
         return (bmp, cells);
     }
 
-    private static Ctx NewCtx(Graphics g, float s, bool light, DisplayMagnitude mag, Color fg) => new()
+    private static Ctx NewCtx(Graphics g, float s, bool light, DisplayMagnitude mag, Settings settings, Color fg) => new()
     {
         G = g,
         S = s,
         Light = light,
         Magnitude = mag,
+        Settings = settings,
         Fg = fg,
         Track = Color.FromArgb(light ? 46 : 66, fg),
         MutedFg = Color.FromArgb(light ? 120 : 140, fg),
@@ -143,15 +155,15 @@ internal static class StripRenderer
 
     private static (double? FillPct, Color Color, string Label, bool Muted) ReadingVisual(Ctx c, ProviderSnapshot p, TaskbarStyle style)
     {
-        var tight = p.MostConstrainedWindow;
+        var chosen = p.DisplayWindow(c.Settings.GetSelectedBucket(p.Key));
         bool muted = !p.HasValidReading || p.IsStale;
-        if (tight is null)
+        if (chosen is null)
             return (null, c.MutedFg, "\u2014", true);
 
-        double val = c.Magnitude == DisplayMagnitude.Left ? tight.PercentLeft : tight.ClampedUsed;
+        double val = c.Magnitude == DisplayMagnitude.Left ? chosen.PercentLeft : chosen.ClampedUsed;
         int rounded = (int)Math.Round(Math.Clamp(val, 0, 100));
         string label = style == TaskbarStyle.Number ? $"{rounded}" : $"{rounded}%";
-        Color col = DrawingUtils.RemainingLevelColor(tight.PercentLeft, c.Light);
+        Color col = DrawingUtils.RemainingLevelColor(chosen.PercentLeft, c.Light);
         if (p.IsStale) col = Color.FromArgb(155, col);
         return (val, col, label, muted);
     }

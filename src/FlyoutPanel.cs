@@ -428,10 +428,30 @@ internal sealed class FlyoutPanel : Win32Window
         return state.Tab switch
         {
             FlyoutTab.SettingsGeneral => (int)MathF.Ceiling(topPad + tabBarH + 11 * rowH + 10 * s + 34 * s),
-            FlyoutTab.SettingsProviders => (int)MathF.Ceiling(topPad + tabBarH + Math.Max(1, state.ConfigurableProviders.Count) * (38 * s) + 12 * s),
+            FlyoutTab.SettingsProviders => (int)MathF.Ceiling(topPad + tabBarH + MeasureProvidersHeight(state, s) + 12 * s),
             FlyoutTab.SettingsAlerts => (int)MathF.Ceiling(topPad + tabBarH + 6 * rowH + 12 * s),
             _ => (int)(260 * s),
         };
+    }
+
+    private static float MeasureProvidersHeight(FlyoutState state, float s)
+    {
+        if (state.ConfigurableProviders.Count == 0) return 38 * s;
+        float h = 0;
+        foreach (var (key, _, _) in state.ConfigurableProviders)
+        {
+            bool showBucket = ShouldShowBucketPicker(state, key, out _);
+            h += (showBucket ? 64 * s : 34 * s) + 5 * s;
+        }
+        return h;
+    }
+
+    private static bool ShouldShowBucketPicker(FlyoutState state, string key, out ProviderSnapshot? snap)
+    {
+        snap = state.Snapshots.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase));
+        if (!state.Settings.IsEnabled(key)) return false;
+        if (snap is not null && snap.Windows.Count > 1) return true;
+        return state.Settings.GetSelectedBucket(key) is not null;
     }
 
     private static float MeasureCardHeight(ProviderSnapshot snap, Settings settings, DateTimeOffset now, float s)
@@ -715,7 +735,9 @@ internal sealed class FlyoutPanel : Win32Window
             {
                 var (key, kind, name) = list[i];
                 bool enabled = set.IsEnabled(key);
-                var rowRect = new RectangleF(pad, y, innerW, 34 * s);
+                bool showBucket = ShouldShowBucketPicker(state, key, out var snap);
+                float cardH = showBucket ? 64 * s : 34 * s;
+                var rowRect = new RectangleF(pad, y, innerW, cardH);
                 DrawingUtils.FillRoundRect(g, rowRect, 5 * s, cardBg);
                 DrawingUtils.DrawRoundRect(g, rowRect, 5 * s, border, 1f);
 
@@ -740,7 +762,30 @@ internal sealed class FlyoutPanel : Win32Window
                 DrawingUtils.DrawToggleSwitch(g, swRect, enabled, hoverKey == $"provider:{key}", light, s);
                 AddClippedHit(hits, bodyClip, Rectangle.Round(swRect), "provider", key);
 
-                y += 38 * s;
+                if (showBucket)
+                {
+                    float divY = y + 34 * s;
+                    g.DrawLine(divPen, pad + 8 * s, divY, pad + innerW - 8 * s, divY);
+
+                    string? selId = set.GetSelectedBucket(key);
+                    string bucketLabel = "Auto";
+                    if (!string.IsNullOrWhiteSpace(selId))
+                    {
+                        var matched = snap?.Windows.FirstOrDefault(w => string.Equals(w.Id, selId, StringComparison.OrdinalIgnoreCase));
+                        bucketLabel = matched?.Label ?? selId;
+                    }
+
+                    g.DrawString("Taskbar", regular11, mutedBrush,
+                        new RectangleF(pad + 10 * s, divY + 2 * s, 70 * s, 26 * s), fmtLeft);
+
+                    int pickH = (int)(22 * s);
+                    int pickW = (int)(innerW - 96 * s);
+                    var pickRect = new Rectangle(pad + innerW - pickW - (int)(8 * s), (int)(divY + 4 * s), pickW, pickH);
+                    DrawBucketButton(g, pickRect, bucketLabel, semibold11, hoverFill, selId is not null ? fg : muted, border, hoverKey == $"bucket:{key}", s);
+                    AddClippedHit(hits, bodyClip, pickRect, "bucket", key);
+                }
+
+                y += cardH + 5 * s;
             }
         }
         else if (state.Tab == FlyoutTab.SettingsAlerts)
@@ -887,6 +932,31 @@ internal sealed class FlyoutPanel : Win32Window
             FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip,
         };
         g.DrawString(text, font, brush, rect, center);
+    }
+
+    private static void DrawBucketButton(Graphics g, Rectangle rect, string label, Font font, Color hoverFill, Color textColor, Color border, bool hovered, float s)
+    {
+        float r = 4 * s;
+        if (hovered) DrawingUtils.FillRoundRect(g, rect, r, hoverFill);
+        DrawingUtils.DrawRoundRect(g, new RectangleF(rect.X + 0.5f, rect.Y + 0.5f, rect.Width - 1f, rect.Height - 1f), r, border, 1f);
+
+        using var brush = new SolidBrush(textColor);
+        using var leftTrim = new StringFormat(StringFormat.GenericTypographic)
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap,
+        };
+        using var rightFmt = new StringFormat(StringFormat.GenericTypographic)
+        {
+            Alignment = StringAlignment.Far,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap,
+        };
+        float padX = 8 * s;
+        g.DrawString(label, font, brush, new RectangleF(rect.X + padX, rect.Y, rect.Width - padX * 2 - 12 * s, rect.Height), leftTrim);
+        g.DrawString("\u25BE", font, brush, new RectangleF(rect.X, rect.Y, rect.Width - 6 * s, rect.Height), rightFmt);
     }
 
     private static void AddClippedHit(List<FlyoutHit> hits, Rectangle clip, Rectangle rect, string action, string? arg = null)

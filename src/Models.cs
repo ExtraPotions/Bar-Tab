@@ -78,12 +78,24 @@ internal sealed record ProviderSnapshot(
 {
     public bool HasValidReading => Windows.Count > 0;
 
-    // The tightest (highest-used / lowest-remaining) window, for the compact taskbar tile only.
-    // The flyout and hover tooltip always show every window separately.
+    // The tightest (highest-used / lowest-remaining) window, used as the default ("Auto")
+    // for the compact taskbar tile. The flyout and hover tooltip always show every window separately.
     public QuotaWindow? MostConstrainedWindow =>
         Windows.Count == 0
             ? null
             : Windows.OrderByDescending(w => w.ClampedUsed).First();
+
+    // Returns the user's pinned bucket for the taskbar tile, or falls back to MostConstrainedWindow.
+    public QuotaWindow? DisplayWindow(string? selectedBucketId)
+    {
+        if (!string.IsNullOrWhiteSpace(selectedBucketId))
+        {
+            foreach (var w in Windows)
+                if (string.Equals(w.Id, selectedBucketId, StringComparison.OrdinalIgnoreCase))
+                    return w;
+        }
+        return MostConstrainedWindow;
+    }
 
     public ProviderSnapshot WithFailureKeepingReading(ProviderFailureKind kind, string message)
     {

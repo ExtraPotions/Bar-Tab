@@ -30,6 +30,7 @@ internal sealed class Settings
     public bool AlertReset { get; set; } = false;
 
     public List<string> DisabledProviders { get; set; } = new();
+    public Dictionary<string, string> SelectedBuckets { get; set; } = new();
     public List<string> ProviderOrder { get; set; } = new()
     {
         "claude",
@@ -48,6 +49,22 @@ internal sealed class Settings
     {
         DisabledProviders.RemoveAll(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
         if (!enabled) DisabledProviders.Add(key);
+    }
+
+    public string? GetSelectedBucket(string providerKey)
+    {
+        foreach (var kv in SelectedBuckets)
+            if (string.Equals(kv.Key, providerKey, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(kv.Value))
+                return kv.Value;
+        return null;
+    }
+
+    public void SetSelectedBucket(string providerKey, string? bucketId)
+    {
+        foreach (string k in SelectedBuckets.Keys.Where(k => string.Equals(k, providerKey, StringComparison.OrdinalIgnoreCase)).ToList())
+            SelectedBuckets.Remove(k);
+        if (!string.IsNullOrWhiteSpace(bucketId))
+            SelectedBuckets[providerKey] = bucketId;
     }
 
     public int OrderIndex(string key)
