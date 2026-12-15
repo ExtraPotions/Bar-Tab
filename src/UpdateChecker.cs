@@ -1,4 +1,3 @@
-using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
 
@@ -11,15 +10,10 @@ internal static class UpdateChecker
     public const string ReleasesUrl = "https://github.com/ExtraPotions/Bar-Tab/releases/latest";
     private const string ApiUrl = "https://api.github.com/repos/ExtraPotions/Bar-Tab/releases/latest";
 
-    private static readonly HttpClient Http = CreateClient();
-
-    private static HttpClient CreateClient()
+    private static readonly Dictionary<string, string> Headers = new()
     {
-        var c = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd($"BarTab/{CurrentVersionString}");
-        c.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
-        return c;
-    }
+        ["Accept"] = "application/vnd.github+json",
+    };
 
     public static Version CurrentVersion =>
         Assembly.GetExecutingAssembly().GetName().Version is Version v
@@ -33,10 +27,9 @@ internal static class UpdateChecker
     {
         try
         {
-            using var resp = await Http.GetAsync(ApiUrl, ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode) return null;
-            string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(body);
+            var resp = await NativeHttp.SendAsync("GET", ApiUrl, extraHeaders: Headers, timeoutMs: 10000, ct: ct).ConfigureAwait(false);
+            if (!resp.IsSuccess || string.IsNullOrEmpty(resp.Body)) return null;
+            using var doc = JsonDocument.Parse(resp.Body);
             var root = doc.RootElement;
             string? tag = root.TryGetProperty("tag_name", out var t) ? t.GetString() : null;
             string? url = root.TryGetProperty("html_url", out var u) ? u.GetString() : null;

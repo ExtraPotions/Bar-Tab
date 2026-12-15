@@ -1,9 +1,5 @@
 using System.IO;
-using System.Net;
-using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -14,7 +10,7 @@ namespace BarTab;
 internal static class CursorProvider
 {
     private const string EncryptedPrefix = "cursor-safe-storage:v1:";
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly Dictionary<string, string> ConnectHeaders = new() { ["Connect-Protocol-Version"] = "1" };
 
     public static string DatabasePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -44,40 +40,24 @@ internal static class CursorProvider
         if (string.IsNullOrWhiteSpace(token))
             return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "Session unreadable");
 
-        try
-        {
-            var (usageOk, usageStatus, usageBody) = await PostConnectAsync(
-                "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage", token, ct).ConfigureAwait(false);
+        var usageResp = await NativeHttp.SendAsync(
+            "POST", "https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage",
+            bearerToken: token, bodyJson: "{}", extraHeaders: ConnectHeaders, timeoutMs: 15000, ct: ct).ConfigureAwait(false);
 
-            if (usageStatus is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "Session expired");
-            if (!usageOk || string.IsNullOrEmpty(usageBody))
-                return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Could not reach Cursor");
-
-            var (planOk, _, planBody) = await PostConnectAsync(
-                "https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo", token, ct).ConfigureAwait(false);
-
-            return ParseResponses(baseSnap, usageBody, planOk ? planBody : null, storedPlan, DateTimeOffset.UtcNow);
-        }
-        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
-        {
+        if (usageResp.TimedOut)
             return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Timeout, "Cursor timed out");
-        }
-        catch (HttpRequestException)
-        {
+        if (usageResp.NetworkError)
             return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
-        }
-    }
+        if (usageResp.StatusCode is 401 or 403)
+            return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "Session expired");
+        if (!usageResp.IsSuccess || string.IsNullOrEmpty(usageResp.Body))
+            return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Could not reach Cursor");
 
-    private static async Task<(bool Ok, HttpStatusCode Status, string? Body)> PostConnectAsync(string url, string token, CancellationToken ct)
-    {
-        using var req = new HttpRequestMessage(HttpMethod.Post, url);
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-        req.Headers.Add("Connect-Protocol-Version", "1");
-        req.Content = new StringContent("{}", Encoding.UTF8, "application/json");
-        using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
-        string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        return (resp.IsSuccessStatusCode, resp.StatusCode, body);
+        var planResp = await NativeHttp.SendAsync(
+            "POST", "https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo",
+            bearerToken: token, bodyJson: "{}", extraHeaders: ConnectHeaders, timeoutMs: 15000, ct: ct).ConfigureAwait(false);
+
+        return ParseResponses(baseSnap, usageResp.Body, planResp.IsSuccess ? planResp.Body : null, storedPlan, DateTimeOffset.UtcNow);
     }
 
     internal static ProviderSnapshot ParseResponses(
@@ -176,21 +156,20 @@ internal static class CursorProvider
                 if (key is null) return null;
                 try
                 {
-                    ReadOnlySpan<byte> nonce = sealedBytes.AsSpan(3, 12);
+                    byte[] nonce = sealedBytes[3..15];
                     int cipherLen = sealedBytes.Length - 3 - 12 - 16;
-                    ReadOnlySpan<byte> cipher = sealedBytes.AsSpan(15, cipherLen);
-                    ReadOnlySpan<byte> tag = sealedBytes.AsSpan(15 + cipherLen, 16);
-                    byte[] plain = new byte[cipherLen];
+                    byte[] cipher = sealedBytes[15..(15 + cipherLen)];
+                    byte[] tag = sealedBytes[(15 + cipherLen)..];
+                    byte[]? plain = NativeCrypto.DecryptAesGcm(key, nonce, cipher, tag);
+                    if (plain is null) return null;
                     try
                     {
-                        using var aes = new AesGcm(key, 16);
-                        aes.Decrypt(nonce, cipher, tag, plain);
                         string candidate = Encoding.UTF8.GetString(plain).Trim();
                         return LooksLikeJwt(candidate) ? candidate : null;
                     }
-                    finally { CryptographicOperations.ZeroMemory(plain); }
+                    finally { NativeCrypto.ZeroMemory(plain); }
                 }
-                finally { CryptographicOperations.ZeroMemory(key); }
+                finally { NativeCrypto.ZeroMemory(key); }
             }
             else
             {
@@ -201,11 +180,10 @@ internal static class CursorProvider
                     string candidate = Encoding.UTF8.GetString(plain).Trim();
                     return LooksLikeJwt(candidate) ? candidate : null;
                 }
-                finally { CryptographicOperations.ZeroMemory(plain); }
+                finally { NativeCrypto.ZeroMemory(plain); }
             }
         }
-        catch (CryptographicException) { return null; }
-        finally { CryptographicOperations.ZeroMemory(sealedBytes); }
+        finally { NativeCrypto.ZeroMemory(sealedBytes); }
     }
 
     private static byte[]? ReadChromiumMasterKey(string localStatePath)

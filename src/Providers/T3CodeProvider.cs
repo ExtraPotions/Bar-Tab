@@ -1,9 +1,5 @@
 using System.Globalization;
 using System.IO;
-using System.Net;
-using System.Net.Http;
-using System.Net.Http.Headers;
-using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 
@@ -11,17 +7,13 @@ namespace BarTab;
 
 internal sealed record T3ReadResult(bool Available, string? Error, List<ProviderSnapshot> Snapshots);
 
-// Optional reader for the local T3 Code server (same read-only RPC as t3-quota).
+// Optional reader for the local T3 Code server (same read-only RPC as t3-quota) using native WinHTTP.
 // Reads ~/.t3/userdata/server-runtime.json and ~/.t3-quota/token strictly in memory;
 // never logs or writes the token anywhere.
 internal static class T3CodeProvider
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
-
-    public static bool IsConfigured()
-    {
-        return File.Exists(RuntimeJsonPath()) && File.Exists(TokenFilePath());
-    }
+    public static bool IsConfigured() =>
+        File.Exists(RuntimeJsonPath()) && File.Exists(TokenFilePath());
 
     private static string RuntimeJsonPath()
     {
@@ -57,52 +49,53 @@ internal static class T3CodeProvider
         if (string.IsNullOrWhiteSpace(token))
             return new T3ReadResult(false, "T3 quota token missing", new());
 
-        string origin = $"http://127.0.0.1:{port}";
+        var ticketResp = await NativeHttp.SendAsync(
+            "POST", $"http://127.0.0.1:{port}/api/auth/websocket-ticket",
+            bearerToken: token, bodyJson: null, timeoutMs: 15000, ct: ct).ConfigureAwait(false);
+
+        if (ticketResp.TimedOut) return new T3ReadResult(false, "T3 Code timed out", new());
+        if (ticketResp.NetworkError) return new T3ReadResult(false, "T3 Code unreachable", new());
+        if (ticketResp.StatusCode is 401 or 403)
+            return new T3ReadResult(false, "T3 token expired or revoked", new());
+        if (!ticketResp.IsSuccess)
+            return new T3ReadResult(false, $"T3 server error ({ticketResp.StatusCode})", new());
+
         string ticket;
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Post, $"{origin}/api/auth/websocket-ticket");
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
-            if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                return new T3ReadResult(false, "T3 token expired or revoked", new());
-            if (!resp.IsSuccessStatusCode)
-                return new T3ReadResult(false, $"T3 server error ({(int)resp.StatusCode})", new());
-            string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            using var tDoc = JsonDocument.Parse(body);
+            using var tDoc = JsonDocument.Parse(ticketResp.Body);
             ticket = tDoc.RootElement.TryGetProperty("ticket", out var tk) ? tk.GetString() ?? "" : "";
             if (string.IsNullOrEmpty(ticket))
                 return new T3ReadResult(false, "T3 ticket missing", new());
         }
-        catch (Exception)
+        catch (JsonException)
         {
-            return new T3ReadResult(false, "T3 Code unreachable", new());
+            return new T3ReadResult(false, "T3 ticket invalid", new());
         }
 
+        return await Task.Run(() => RunRpcSession(port, ticket, forceRefresh, ct), ct).ConfigureAwait(false);
+    }
+
+    private static T3ReadResult RunRpcSession(int port, string ticket, bool forceRefresh, CancellationToken ct)
+    {
+        string pathAndQuery = $"/ws?orchestrationProtocol=2&wsTicket={Uri.EscapeDataString(ticket)}";
+        using var ws = NativeHttp.NativeWebSocket.Connect("127.0.0.1", port, pathAndQuery, secure: false, timeoutMs: 25000);
+        if (ws is null)
+            return new T3ReadResult(false, "T3 Code connection failed", new());
+
+        using var reg = ct.Register(() => { try { ws.Close(); } catch { } });
         try
         {
-            using var ws = new ClientWebSocket();
-            var wsUri = new Uri($"ws://127.0.0.1:{port}/ws?orchestrationProtocol=2&wsTicket={Uri.EscapeDataString(ticket)}");
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(25));
-            await ws.ConnectAsync(wsUri, timeoutCts.Token).ConfigureAwait(false);
-
             int nextId = 1;
             if (forceRefresh)
-                await RpcCallAsync(ws, nextId++, "server.refreshProviders", "{}", timeoutCts.Token).ConfigureAwait(false);
+                RpcCall(ws, nextId++, "server.refreshProviders", "{}");
 
-            using var configDoc = await RpcCallAsync(ws, nextId++, "server.getConfig", "{}", timeoutCts.Token).ConfigureAwait(false);
-            try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None).ConfigureAwait(false); } catch { }
-
+            using var configDoc = RpcCall(ws, nextId++, "server.getConfig", "{}");
             if (configDoc is null)
                 return new T3ReadResult(false, "T3 config unavailable", new());
 
             var snapshots = ParseConfig(configDoc.RootElement, DateTimeOffset.UtcNow);
             return new T3ReadResult(true, null, snapshots);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return new T3ReadResult(false, "T3 Code timed out", new());
         }
         catch (Exception)
         {
@@ -110,43 +103,16 @@ internal static class T3CodeProvider
         }
     }
 
-    private static string? ReadTokenInMemory()
-    {
-        try
-        {
-            string path = TokenFilePath();
-            if (!File.Exists(path)) return null;
-            byte[] raw = File.ReadAllBytes(path);
-            bool utf16 = raw.Length >= 2 && raw[0] == 0xFF && raw[1] == 0xFE;
-            string text = (utf16 ? Encoding.Unicode.GetString(raw) : Encoding.UTF8.GetString(raw))
-                .TrimStart('\uFEFF').Trim();
-            if (string.IsNullOrEmpty(text) || text.Any(char.IsWhiteSpace)) return null;
-            return text;
-        }
-        catch (Exception) { return null; }
-    }
-
-    private static async Task<JsonDocument?> RpcCallAsync(ClientWebSocket ws, int id, string tag, string payloadJson, CancellationToken ct)
+    private static JsonDocument? RpcCall(NativeHttp.NativeWebSocket ws, int id, string tag, string payloadJson)
     {
         string idStr = id.ToString(CultureInfo.InvariantCulture);
         string frame = $"{{\"_tag\":\"Request\",\"id\":\"{idStr}\",\"tag\":\"{tag}\",\"payload\":{payloadJson},\"headers\":[]}}";
-        byte[] sendBuf = Encoding.UTF8.GetBytes(frame);
-        await ws.SendAsync(sendBuf, WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
+        if (!ws.SendText(frame)) return null;
 
-        var recvBuf = new byte[16 * 1024];
-        using var ms = new MemoryStream();
-        while (ws.State == WebSocketState.Open)
+        while (true)
         {
-            ms.SetLength(0);
-            WebSocketReceiveResult r;
-            do
-            {
-                r = await ws.ReceiveAsync(recvBuf, ct).ConfigureAwait(false);
-                if (r.MessageType == WebSocketMessageType.Close) return null;
-                ms.Write(recvBuf, 0, r.Count);
-            } while (!r.EndOfMessage);
-
-            string msg = Encoding.UTF8.GetString(ms.ToArray());
+            string? msg = ws.ReceiveText();
+            if (msg is null) return null;
             using var doc = JsonDocument.Parse(msg);
             var root = doc.RootElement;
             IEnumerable<JsonElement> items = root.ValueKind == JsonValueKind.Array
@@ -159,8 +125,7 @@ internal static class T3CodeProvider
                 string? frameTag = GetString(item, "_tag");
                 if (frameTag == "Ping")
                 {
-                    byte[] pong = Encoding.UTF8.GetBytes("{\"_tag\":\"Pong\"}");
-                    await ws.SendAsync(pong, WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
+                    ws.SendText("{\"_tag\":\"Pong\"}");
                     continue;
                 }
                 if (frameTag != "Exit") continue;
@@ -178,7 +143,23 @@ internal static class T3CodeProvider
                 return null;
             }
         }
-        return null;
+    }
+
+    private static string? ReadTokenInMemory()
+    {
+        try
+        {
+            string path = TokenFilePath();
+            if (!File.Exists(path)) return null;
+            byte[] raw = File.ReadAllBytes(path);
+            bool utf16 = raw.Length >= 2 && raw[0] == 0xFF && raw[1] == 0xFE;
+            string text = (utf16 ? Encoding.Unicode.GetString(raw) : Encoding.UTF8.GetString(raw))
+                .TrimStart('\uFEFF').Trim();
+            NativeCrypto.ZeroMemory(raw);
+            if (string.IsNullOrEmpty(text) || text.Any(char.IsWhiteSpace)) return null;
+            return text;
+        }
+        catch (Exception) { return null; }
     }
 
     private static List<ProviderSnapshot> ParseConfig(JsonElement config, DateTimeOffset now)

@@ -1,11 +1,7 @@
+using System.Globalization;
 using System.IO;
-using System.Net;
-using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
-using System.Globalization;
 
 namespace BarTab;
 
@@ -69,15 +65,7 @@ internal static class CopilotProvider
             if (windows.Count == 0)
                 return baseSnap.WithFailureKeepingReading(ProviderFailureKind.NoSubscriptionQuotas, "No Copilot quota limits");
 
-            return new ProviderSnapshot(
-                baseSnap.Key,
-                ProviderKind.Copilot,
-                baseSnap.Name,
-                plan,
-                "gh CLI",
-                windows,
-                null,
-                now);
+            return new ProviderSnapshot(baseSnap.Key, ProviderKind.Copilot, baseSnap.Name, plan, "gh CLI", windows, null, now);
         }
         catch (JsonException)
         {
@@ -123,8 +111,6 @@ internal static class CopilotProvider
 
 internal static class ExtraProviders
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
-
     // ---- Gemini CLI (~/.gemini/oauth_creds.json -> cloudcode-pa.googleapis.com) ----
 
     public static async Task<ProviderSnapshot> ReadGeminiAsync(ProviderSnapshot? previous, CancellationToken ct)
@@ -148,19 +134,18 @@ internal static class ExtraProviders
         if (string.IsNullOrWhiteSpace(token))
             return baseSnap.WithFailureKeepingReading(ProviderFailureKind.NotSignedIn, "Gemini CLI not signed in");
 
+        var resp = await NativeHttp.SendAsync(
+            "POST", "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
+            bearerToken: token, bodyJson: "{}", timeoutMs: 15000, ct: ct).ConfigureAwait(false);
+
+        if (resp.TimedOut) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Timeout, "Gemini timed out");
+        if (resp.NetworkError) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
+        if (resp.StatusCode is 401 or 403) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "Session expired");
+        if (!resp.IsSuccess) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Error, $"Gemini HTTP {resp.StatusCode}");
+
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Post, "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota");
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            req.Content = new StringContent("{}", Encoding.UTF8, "application/json");
-            using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
-            if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "Session expired");
-            if (!resp.IsSuccessStatusCode)
-                return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Error, $"Gemini HTTP {(int)resp.StatusCode}");
-
-            string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(body);
+            using var doc = JsonDocument.Parse(resp.Body);
             if (!doc.RootElement.TryGetProperty("buckets", out var buckets) || buckets.ValueKind != JsonValueKind.Array)
                 return baseSnap.WithFailureKeepingReading(ProviderFailureKind.IncompatibleResponse, "No Gemini quota buckets");
 
@@ -182,14 +167,6 @@ internal static class ExtraProviders
                 return baseSnap.WithFailureKeepingReading(ProviderFailureKind.IncompatibleResponse, "No active Gemini windows");
 
             return new ProviderSnapshot(baseSnap.Key, ProviderKind.Gemini, baseSnap.Name, null, "Local session", windows, null, DateTimeOffset.UtcNow);
-        }
-        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Timeout, "Gemini timed out");
-        }
-        catch (HttpRequestException)
-        {
-            return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
         }
         catch (JsonException)
         {
@@ -217,19 +194,15 @@ internal static class ExtraProviders
         if (string.IsNullOrWhiteSpace(key))
             return baseSnap.WithFailureKeepingReading(ProviderFailureKind.ApiKeyMissing, "API key required");
 
+        var resp = await NativeHttp.SendAsync("GET", "https://ollama.com/api/balance", bearerToken: key, timeoutMs: 15000, ct: ct).ConfigureAwait(false);
+        if (resp.TimedOut) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Timeout, "Ollama timed out");
+        if (resp.NetworkError) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
+        if (resp.StatusCode is 401 or 403) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "API key rejected");
+        if (!resp.IsSuccess) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Error, $"Ollama HTTP {resp.StatusCode}");
+
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, "https://ollama.com/api/balance");
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-            req.Headers.Accept.ParseAdd("application/json");
-            using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
-            if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "API key rejected");
-            if (!resp.IsSuccessStatusCode)
-                return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Error, $"Ollama HTTP {(int)resp.StatusCode}");
-
-            string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(body);
+            using var doc = JsonDocument.Parse(resp.Body);
             var root = doc.RootElement;
             JsonElement included = root.TryGetProperty("included", out var inc) && inc.ValueKind == JsonValueKind.Object ? inc : root;
 
@@ -249,14 +222,6 @@ internal static class ExtraProviders
 
             return new ProviderSnapshot(baseSnap.Key, ProviderKind.Ollama, baseSnap.Name, null, "API key", windows, null, DateTimeOffset.UtcNow);
         }
-        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Timeout, "Ollama timed out");
-        }
-        catch (HttpRequestException)
-        {
-            return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
-        }
         catch (JsonException)
         {
             return baseSnap.WithFailureKeepingReading(ProviderFailureKind.IncompatibleResponse, "Unexpected Ollama response");
@@ -272,7 +237,7 @@ internal static class ExtraProviders
         windows.Add(new QuotaWindow(prop, label, used, ParseIso(GetString(el, "resets_at"))));
     }
 
-    // ---- Amp (DPAPI API key or `amp usage` CLI) ----
+    // ---- Amp (DPAPI API key or `amp usage` CLI; pure span parser, no Regex) ----
 
     public static async Task<ProviderSnapshot> ReadAmpAsync(ProviderSnapshot? previous, CancellationToken ct)
     {
@@ -283,29 +248,17 @@ internal static class ExtraProviders
         string? key = KeyStore.GetKey("amp");
         if (!string.IsNullOrWhiteSpace(key))
         {
-            try
+            var resp = await NativeHttp.SendAsync(
+                "POST", "https://ampcode.com/api/internal?userDisplayBalanceInfo",
+                bearerToken: key, bodyJson: "{\"method\":\"userDisplayBalanceInfo\",\"params\":{}}", timeoutMs: 15000, ct: ct).ConfigureAwait(false);
+            if (resp.TimedOut) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Timeout, "Amp timed out");
+            if (resp.NetworkError) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
+            if (resp.StatusCode is 401 or 403) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "API key rejected");
+            if (resp.IsSuccess)
             {
-                using var req = new HttpRequestMessage(HttpMethod.Post, "https://ampcode.com/api/internal?userDisplayBalanceInfo");
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-                req.Content = new StringContent("{\"method\":\"userDisplayBalanceInfo\",\"params\":{}}", Encoding.UTF8, "application/json");
-                using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
-                if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                    return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "API key rejected");
-                if (resp.IsSuccessStatusCode)
-                {
-                    string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                    string text = ExtractAmpDisplayText(body) ?? body;
-                    if (ParseAmpText(baseSnap, text, "API key", DateTimeOffset.UtcNow) is ProviderSnapshot ok)
-                        return ok;
-                }
-            }
-            catch (TaskCanceledException) when (!ct.IsCancellationRequested)
-            {
-                return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Timeout, "Amp timed out");
-            }
-            catch (HttpRequestException)
-            {
-                return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
+                string text = ExtractAmpDisplayText(resp.Body) ?? resp.Body;
+                if (ParseAmpText(baseSnap, text, "API key", DateTimeOffset.UtcNow) is ProviderSnapshot ok)
+                    return ok;
             }
         }
 
@@ -346,43 +299,51 @@ internal static class ExtraProviders
         if (string.IsNullOrWhiteSpace(text)) return null;
         var windows = new List<QuotaWindow>();
         string? plan = null;
-
         DateTimeOffset? periodEnd = null;
-        var periodMatch = Regex.Match(text, @"period\s+\d{4}-\d{2}-\d{2}\s+to\s+(\d{4}-\d{2}-\d{2})", RegexOptions.IgnoreCase);
-        if (periodMatch.Success && DateTimeOffset.TryParse(periodMatch.Groups[1].Value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var pe))
-            periodEnd = pe;
 
-        var tierMatch = Regex.Match(text, @"Amp\s+([^\r\n]+?)\s+Tier:\s+agent usage\s+\$([0-9.,]+)\s+of\s+\$([0-9.,]+)\s+remaining", RegexOptions.IgnoreCase);
-        if (tierMatch.Success &&
-            TryParseNum(tierMatch.Groups[2].Value, out double left) &&
-            TryParseNum(tierMatch.Groups[3].Value, out double limit) && limit > 0)
+        foreach (string rawLine in text.Split('\n'))
         {
-            plan = tierMatch.Groups[1].Value.Trim();
-            double usedPct = Math.Round(Math.Clamp((limit - left) / limit * 100.0, 0.0, 100.0), 1);
-            windows.Add(new QuotaWindow("agent", "Agent Usage", usedPct, periodEnd));
-        }
+            string line = rawLine.Trim();
+            if (line.Length == 0) continue;
 
-        var orbMatch = Regex.Match(text, @"orb usage\s+([0-9.,]+)h\s+of\s+([0-9.,]+)h", RegexOptions.IgnoreCase);
-        if (orbMatch.Success &&
-            TryParseNum(orbMatch.Groups[1].Value, out double orbLeft) &&
-            TryParseNum(orbMatch.Groups[2].Value, out double orbLimit) && orbLimit > 0)
-        {
-            double usedPct = Math.Round(Math.Clamp((orbLimit - orbLeft) / orbLimit * 100.0, 0.0, 100.0), 1);
-            windows.Add(new QuotaWindow("orb", "Orb Hours", usedPct, periodEnd));
-        }
+            // period YYYY-MM-DD to YYYY-MM-DD
+            int pIdx = line.IndexOf("period ", StringComparison.OrdinalIgnoreCase);
+            if (pIdx >= 0)
+            {
+                int toIdx = line.IndexOf(" to ", pIdx, StringComparison.OrdinalIgnoreCase);
+                if (toIdx > pIdx && toIdx + 14 <= line.Length &&
+                    DateTimeOffset.TryParse(line.AsSpan(toIdx + 4, 10), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var pe))
+                    periodEnd = pe;
+            }
 
-        var freePctMatch = Regex.Match(text, @"Amp Free:\s+([0-9.]+)%\s+remaining", RegexOptions.IgnoreCase);
-        if (freePctMatch.Success && TryParseNum(freePctMatch.Groups[1].Value, out double freeLeft))
-        {
-            plan ??= "Free";
-            windows.Add(new QuotaWindow("amp_free", "Amp Free", Math.Round(Math.Clamp(100.0 - freeLeft, 0.0, 100.0), 1), null));
+            // Amp <Plan> Tier: agent usage $<left> of $<limit> remaining
+            int tierIdx = line.IndexOf(" Tier:", StringComparison.OrdinalIgnoreCase);
+            if (tierIdx > 4 && line.StartsWith("Amp ", StringComparison.OrdinalIgnoreCase))
+                plan = line[4..tierIdx].Trim();
+
+            int agIdx = line.IndexOf("agent usage $", StringComparison.OrdinalIgnoreCase);
+            if (agIdx >= 0 && TryReadTwoNumbers(line, agIdx + 13, " of $", out double left, out double limit) && limit > 0)
+                windows.Add(new QuotaWindow("agent", "Agent Usage", Math.Round(Math.Clamp((limit - left) / limit * 100.0, 0, 100), 1), periodEnd));
+
+            int orbIdx = line.IndexOf("orb usage ", StringComparison.OrdinalIgnoreCase);
+            if (orbIdx >= 0 && TryReadTwoNumbers(line, orbIdx + 10, "h of ", out double oLeft, out double oLimit) && oLimit > 0)
+                windows.Add(new QuotaWindow("orb", "Orb Hours", Math.Round(Math.Clamp((oLimit - oLeft) / oLimit * 100.0, 0, 100), 1), periodEnd));
+
+            int freeIdx = line.IndexOf("Amp Free:", StringComparison.OrdinalIgnoreCase);
+            if (freeIdx >= 0)
+            {
+                plan ??= "Free";
+                int pctPos = line.IndexOf('%', freeIdx);
+                if (pctPos > freeIdx && TryReadNumberBefore(line, pctPos, out double freeLeft))
+                    windows.Add(new QuotaWindow("amp_free", "Amp Free", Math.Round(Math.Clamp(100.0 - freeLeft, 0, 100), 1), null));
+            }
         }
 
         if (windows.Count == 0) return null;
         return new ProviderSnapshot(baseSnap.Key, ProviderKind.Amp, baseSnap.Name, plan, source, windows, null, now);
     }
 
-    // ---- Kiro (`kiro-cli chat --no-interactive "/usage"`) ----
+    // ---- Kiro (`kiro-cli chat --no-interactive "/usage"`; ANSI-strip + scan, no Regex) ----
 
     public static async Task<ProviderSnapshot> ReadKiroAsync(ProviderSnapshot? previous, CancellationToken ct)
     {
@@ -400,22 +361,19 @@ internal static class ExtraProviders
         if (run.TimedOut)
             return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Timeout, "Kiro CLI timed out");
 
-        string combined = Regex.Replace(run.StdOut + "\n" + run.StdErr, @"\x1B\[[0-9;]*[A-Za-z]", "");
-        var windows = new List<QuotaWindow>();
+        string combined = StripAnsi(run.StdOut + "\n" + run.StdErr);
+        double? usedPct = TryFindPercent(combined, "used") ?? TryFindPercent(combined, "consumed");
+        if (usedPct is null)
+        {
+            double? leftPct = TryFindPercent(combined, "remaining") ?? TryFindPercent(combined, "left");
+            if (leftPct is double l) usedPct = 100.0 - l;
+        }
 
-        var pctUsed = Regex.Match(combined, @"(\d+(?:\.\d+)?)%\s*(?:used|consumed)", RegexOptions.IgnoreCase);
-        var pctLeft = Regex.Match(combined, @"(\d+(?:\.\d+)?)%\s*(?:remaining|left)", RegexOptions.IgnoreCase);
-        var frac = Regex.Match(combined, @"(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)\s*(?:credits|vibe|requests)", RegexOptions.IgnoreCase);
-
-        if (pctUsed.Success && TryParseNum(pctUsed.Groups[1].Value, out double u))
-            windows.Add(new QuotaWindow("monthly", "Monthly", Math.Clamp(u, 0, 100), null));
-        else if (pctLeft.Success && TryParseNum(pctLeft.Groups[1].Value, out double l))
-            windows.Add(new QuotaWindow("monthly", "Monthly", Math.Clamp(100.0 - l, 0, 100), null));
-        else if (frac.Success && TryParseNum(frac.Groups[1].Value, out double usedVal) && TryParseNum(frac.Groups[2].Value, out double capVal) && capVal > 0)
-            windows.Add(new QuotaWindow("monthly", "Monthly", Math.Round(Math.Clamp(usedVal / capVal * 100.0, 0, 100), 1), null));
-
-        if (windows.Count > 0)
+        if (usedPct is double u)
+        {
+            var windows = new List<QuotaWindow> { new("monthly", "Monthly", Math.Round(Math.Clamp(u, 0, 100), 1), null) };
             return new ProviderSnapshot(baseSnap.Key, ProviderKind.Kiro, baseSnap.Name, null, "CLI", windows, null, DateTimeOffset.UtcNow);
+        }
 
         var fk = ProcessHelper.ClassifyCliError(combined, out string msg);
         return baseSnap.WithFailureKeepingReading(fk, msg);
@@ -433,19 +391,15 @@ internal static class ExtraProviders
         if (string.IsNullOrWhiteSpace(key))
             return baseSnap.WithFailureKeepingReading(ProviderFailureKind.ApiKeyMissing, "API key required");
 
+        var resp = await NativeHttp.SendAsync("GET", "https://openrouter.ai/api/v1/key", bearerToken: key, timeoutMs: 15000, ct: ct).ConfigureAwait(false);
+        if (resp.TimedOut) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Timeout, "OpenRouter timed out");
+        if (resp.NetworkError) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
+        if (resp.StatusCode is 401 or 403) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "API key rejected");
+        if (!resp.IsSuccess) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Error, $"OpenRouter HTTP {resp.StatusCode}");
+
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, "https://openrouter.ai/api/v1/key");
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-            req.Headers.Accept.ParseAdd("application/json");
-            using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
-            if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "API key rejected");
-            if (!resp.IsSuccessStatusCode)
-                return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Error, $"OpenRouter HTTP {(int)resp.StatusCode}");
-
-            string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(body);
+            using var doc = JsonDocument.Parse(resp.Body);
             if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
                 return baseSnap.WithFailureKeepingReading(ProviderFailureKind.IncompatibleResponse, "Unexpected OpenRouter response");
 
@@ -461,16 +415,12 @@ internal static class ExtraProviders
                 windows.Add(new QuotaWindow("key_limit", "Key Limit", usedPct, null));
             }
 
-            // Try /api/v1/credits for account credit pool (works on Management keys and standard keys with credit visibility).
-            try
+            var cResp = await NativeHttp.SendAsync("GET", "https://openrouter.ai/api/v1/credits", bearerToken: key, timeoutMs: 10000, ct: ct).ConfigureAwait(false);
+            if (cResp.IsSuccess)
             {
-                using var cReq = new HttpRequestMessage(HttpMethod.Get, "https://openrouter.ai/api/v1/credits");
-                cReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-                using var cResp = await Http.SendAsync(cReq, ct).ConfigureAwait(false);
-                if (cResp.IsSuccessStatusCode)
+                try
                 {
-                    string cBody = await cResp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                    using var cDoc = JsonDocument.Parse(cBody);
+                    using var cDoc = JsonDocument.Parse(cResp.Body);
                     if (cDoc.RootElement.TryGetProperty("data", out var cData) &&
                         GetDouble(cData, "total_credits") is double total && total > 0 &&
                         GetDouble(cData, "total_usage") is double spent)
@@ -479,21 +429,13 @@ internal static class ExtraProviders
                         windows.Add(new QuotaWindow("credits", $"Credits (${Math.Max(0, total - spent):0.00} left)", usedPct, null));
                     }
                 }
+                catch (JsonException) { }
             }
-            catch (Exception) { }
 
             if (windows.Count == 0)
                 return baseSnap.WithFailureKeepingReading(ProviderFailureKind.NoSubscriptionQuotas, "No credit limit set on key");
 
             return new ProviderSnapshot(baseSnap.Key, ProviderKind.OpenRouter, baseSnap.Name, plan, "API key", windows, null, DateTimeOffset.UtcNow);
-        }
-        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Timeout, "OpenRouter timed out");
-        }
-        catch (HttpRequestException)
-        {
-            return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
         }
         catch (JsonException)
         {
@@ -513,19 +455,15 @@ internal static class ExtraProviders
         if (string.IsNullOrWhiteSpace(key))
             return baseSnap.WithFailureKeepingReading(ProviderFailureKind.ApiKeyMissing, "API key required");
 
+        var resp = await NativeHttp.SendAsync("GET", "https://api.z.ai/api/monitor/usage/quota/limit", bearerToken: key, timeoutMs: 15000, ct: ct).ConfigureAwait(false);
+        if (resp.TimedOut) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Timeout, "Z.ai timed out");
+        if (resp.NetworkError) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
+        if (resp.StatusCode is 401 or 403) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "API key rejected");
+        if (!resp.IsSuccess) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Error, $"Z.ai HTTP {resp.StatusCode}");
+
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.z.ai/api/monitor/usage/quota/limit");
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-            req.Headers.Accept.ParseAdd("application/json");
-            using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
-            if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "API key rejected");
-            if (!resp.IsSuccessStatusCode)
-                return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Error, $"Z.ai HTTP {(int)resp.StatusCode}");
-
-            string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(body);
+            using var doc = JsonDocument.Parse(resp.Body);
             var root = doc.RootElement;
             if (GetString(root, "msg") is string msg && msg.Contains("coding plan", StringComparison.OrdinalIgnoreCase))
                 return baseSnap.WithFailureKeepingReading(ProviderFailureKind.NoSubscriptionQuotas, "No active GLM Coding Plan");
@@ -561,14 +499,6 @@ internal static class ExtraProviders
             BankedResets? banked = await ReadZaiBankedResetsAsync(key, ct).ConfigureAwait(false);
             return new ProviderSnapshot(baseSnap.Key, ProviderKind.Zai, baseSnap.Name, "GLM", "API key", windows, banked, DateTimeOffset.UtcNow);
         }
-        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Timeout, "Z.ai timed out");
-        }
-        catch (HttpRequestException)
-        {
-            return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
-        }
         catch (JsonException)
         {
             return baseSnap.WithFailureKeepingReading(ProviderFailureKind.IncompatibleResponse, "Unexpected Z.ai response");
@@ -579,11 +509,10 @@ internal static class ExtraProviders
     {
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.z.ai/api/biz/customer-package-reset/list?targetType=PERSONAL");
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-            using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode) return null;
-            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+            var resp = await NativeHttp.SendAsync("GET", "https://api.z.ai/api/biz/customer-package-reset/list?targetType=PERSONAL",
+                bearerToken: key, timeoutMs: 10000, ct: ct).ConfigureAwait(false);
+            if (!resp.IsSuccess) return null;
+            using var doc = JsonDocument.Parse(resp.Body);
             if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object) return null;
 
             int count = 0;
@@ -624,30 +553,27 @@ internal static class ExtraProviders
         if (parts.Length < 2) return new ResetConsumeResult(false, "Invalid reset credit");
         string resetType = parts[0], recordId = parts[1], grantType = parts.Length >= 3 ? parts[2] : "";
 
+        using var ms = new MemoryStream();
+        using (var jw = new Utf8JsonWriter(ms))
+        {
+            jw.WriteStartObject();
+            jw.WriteString("resetType", resetType);
+            jw.WriteString("recordId", recordId);
+            jw.WriteString("grantType", grantType);
+            jw.WriteEndObject();
+        }
+        string payload = Encoding.UTF8.GetString(ms.ToArray());
+
+        var resp = await NativeHttp.SendAsync("POST", "https://api.z.ai/api/biz/customer-package-reset/use",
+            bearerToken: key, bodyJson: payload, timeoutMs: 15000, ct: ct).ConfigureAwait(false);
+        if (!resp.IsSuccess) return new ResetConsumeResult(false, $"Z.ai HTTP {resp.StatusCode}");
         try
         {
-            using var ms = new MemoryStream();
-            using (var jw = new Utf8JsonWriter(ms))
-            {
-                jw.WriteStartObject();
-                jw.WriteString("resetType", resetType);
-                jw.WriteString("recordId", recordId);
-                jw.WriteString("grantType", grantType);
-                jw.WriteEndObject();
-            }
-            string payload = Encoding.UTF8.GetString(ms.ToArray());
-            using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.z.ai/api/biz/customer-package-reset/use");
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-            req.Headers.Accept.ParseAdd("application/json");
-            req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
-            using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode) return new ResetConsumeResult(false, $"Z.ai HTTP {(int)resp.StatusCode}");
-            string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(body);
+            using var doc = JsonDocument.Parse(resp.Body);
             bool ok = doc.RootElement.TryGetProperty("success", out var sEl) && sEl.ValueKind == JsonValueKind.True;
             return ok ? new ResetConsumeResult(true, "Reset applied") : new ResetConsumeResult(false, "Reset declined");
         }
-        catch (Exception) { return new ResetConsumeResult(false, "Could not apply reset"); }
+        catch (JsonException) { return new ResetConsumeResult(false, "Could not apply reset"); }
     }
 
     // ---- OpenCode (Go API key -> https://opencode.ai/zen/go/v1/usage) ----
@@ -662,19 +588,15 @@ internal static class ExtraProviders
         if (string.IsNullOrWhiteSpace(key))
             return baseSnap.WithFailureKeepingReading(ProviderFailureKind.ApiKeyMissing, "Go API key required");
 
+        var resp = await NativeHttp.SendAsync("GET", "https://opencode.ai/zen/go/v1/usage", bearerToken: key, timeoutMs: 15000, ct: ct).ConfigureAwait(false);
+        if (resp.TimedOut) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Timeout, "OpenCode timed out");
+        if (resp.NetworkError) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
+        if (resp.StatusCode is 401 or 403) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "API key rejected");
+        if (!resp.IsSuccess) return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Error, $"OpenCode HTTP {resp.StatusCode}");
+
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, "https://opencode.ai/zen/go/v1/usage");
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-            req.Headers.Accept.ParseAdd("application/json");
-            using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
-            if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                return baseSnap.WithFailureKeepingReading(ProviderFailureKind.SessionExpired, "API key rejected");
-            if (!resp.IsSuccessStatusCode)
-                return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Error, $"OpenCode HTTP {(int)resp.StatusCode}");
-
-            string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(body);
+            using var doc = JsonDocument.Parse(resp.Body);
             var root = doc.RootElement;
             var windows = new List<QuotaWindow>();
 
@@ -694,22 +616,65 @@ internal static class ExtraProviders
 
             return new ProviderSnapshot(baseSnap.Key, ProviderKind.OpenCode, baseSnap.Name, "Go", "API key", windows, null, DateTimeOffset.UtcNow);
         }
-        catch (TaskCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Timeout, "OpenCode timed out");
-        }
-        catch (HttpRequestException)
-        {
-            return baseSnap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
-        }
         catch (JsonException)
         {
             return baseSnap.WithFailureKeepingReading(ProviderFailureKind.IncompatibleResponse, "Unexpected OpenCode response");
         }
     }
 
+    // ---- Lightweight non-Regex parsing helpers ----
+
+    private static string StripAnsi(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        for (int i = 0; i < s.Length; i++)
+        {
+            if (s[i] == '\x1B' && i + 1 < s.Length && s[i + 1] == '[')
+            {
+                i += 2;
+                while (i < s.Length && !((s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= 'a' && s[i] <= 'z'))) i++;
+                continue;
+            }
+            sb.Append(s[i]);
+        }
+        return sb.ToString();
+    }
+
+    private static double? TryFindPercent(string text, string keyword)
+    {
+        int idx = 0;
+        while ((idx = text.IndexOf(keyword, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            int back = idx - 1;
+            while (back >= 0 && text[back] == ' ') back--;
+            if (back >= 0 && text[back] == '%' && TryReadNumberBefore(text, back, out double val))
+                return val;
+            idx += keyword.Length;
+        }
+        return null;
+    }
+
+    private static bool TryReadNumberBefore(string s, int endExclusive, out double value)
+    {
+        int i = endExclusive - 1;
+        while (i >= 0 && (char.IsDigit(s[i]) || s[i] is '.' or ',')) i--;
+        return TryParseNum(s[(i + 1)..endExclusive], out value);
+    }
+
+    private static bool TryReadTwoNumbers(string s, int start, string separator, out double first, out double second)
+    {
+        first = second = 0;
+        int sepIdx = s.IndexOf(separator, start, StringComparison.OrdinalIgnoreCase);
+        if (sepIdx <= start) return false;
+        if (!TryParseNum(s[start..sepIdx], out first)) return false;
+        int p = sepIdx + separator.Length;
+        int e = p;
+        while (e < s.Length && (char.IsDigit(s[e]) || s[e] is '.' or ',')) e++;
+        return e > p && TryParseNum(s[p..e], out second);
+    }
+
     private static bool TryParseNum(string s, out double value) =>
-        double.TryParse(s.Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out value) && double.IsFinite(value);
+        double.TryParse(s.Trim().Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out value) && double.IsFinite(value);
 
     private static string? GetString(JsonElement el, string prop) =>
         el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

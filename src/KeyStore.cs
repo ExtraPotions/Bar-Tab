@@ -1,6 +1,5 @@
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -64,7 +63,7 @@ internal static class KeyStore
         catch (Exception) { return new(StringComparer.OrdinalIgnoreCase); }
         finally
         {
-            if (plain is not null) CryptographicOperations.ZeroMemory(plain);
+            NativeCrypto.ZeroMemory(plain);
         }
     }
 
@@ -90,7 +89,7 @@ internal static class KeyStore
         catch (Exception) { }
         finally
         {
-            if (plain is not null) CryptographicOperations.ZeroMemory(plain);
+            NativeCrypto.ZeroMemory(plain);
         }
     }
 
