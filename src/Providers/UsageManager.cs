@@ -1,19 +1,22 @@
 namespace BarTab;
 
 // Coordinates provider queries, enforces strict provider isolation (turned-off providers are
-// cancelled, dropped from memory, and never executed), and tracks usage alert transitions.
+// cancelled, dropped from memory, and never executed), tracks usage alert transitions, and
+// handles manual + optional auto banked-reset redemption.
 internal sealed class UsageManager : IDisposable
 {
     private sealed record WindowAlertTrack(
         double LastUsedPercent,
         DateTimeOffset? LastResetsAt,
         bool NearFired,
-        bool ReachedFired);
+        bool ReachedFired,
+        bool AutoResetFired);
 
     private readonly object _gate = new();
     private readonly Dictionary<string, ProviderSnapshot> _snapshots = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CancellationTokenSource> _inFlight = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WindowAlertTrack> _alertTrack = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _consuming = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _t3InFlight;
     private string? _t3Error;
     private bool _disposed;
@@ -22,6 +25,8 @@ internal sealed class UsageManager : IDisposable
     public event Action<UsageAlert>? AlertTriggered;
 
     public string? T3Error { get { lock (_gate) return _t3Error; } }
+
+    public bool IsConsuming(string key) { lock (_gate) return _consuming.Contains(key); }
 
     public IReadOnlyList<ProviderSnapshot> GetOrderedSnapshots(Settings settings)
     {
@@ -40,9 +45,9 @@ internal sealed class UsageManager : IDisposable
                 {
                     var (kind, name) = DescribeKey(key);
                     list.Add(new ProviderSnapshot(
-                        key, kind, name, null, settings.UseT3CodeSource ? "T3 Code" : "CLI",
+                        key, kind, name, null, settings.UseT3CodeSource && IsT3NativeKind(kind) ? "T3 Code" : "CLI",
                         Array.Empty<QuotaWindow>(), null, null,
-                        IsRefreshing: _inFlight.ContainsKey(key) || (_t3InFlight is not null && settings.UseT3CodeSource)));
+                        IsRefreshing: _inFlight.ContainsKey(key) || (_t3InFlight is not null && settings.UseT3CodeSource && IsT3NativeKind(kind))));
                 }
             }
             return list
@@ -70,6 +75,9 @@ internal sealed class UsageManager : IDisposable
         }
     }
 
+    private static bool IsT3NativeKind(ProviderKind kind) =>
+        kind is ProviderKind.Claude or ProviderKind.Codex or ProviderKind.Antigravity or ProviderKind.GrokBuild;
+
     private List<string> KnownProviderKeys(Settings settings)
     {
         var keys = new List<string> { "claude", "codex", "cursor", "antigravity" };
@@ -82,6 +90,11 @@ internal sealed class UsageManager : IDisposable
                     keys.Add(prof.Key);
         }
 
+        // Optional / extended providers (off until enabled in Settings -> Providers)
+        foreach (string opt in new[] { "copilot", "gemini", "ollama", "amp", "kiro", "openrouter", "zai", "opencode" })
+            if (!keys.Contains(opt, StringComparer.OrdinalIgnoreCase))
+                keys.Add(opt);
+
         foreach (string k in _snapshots.Keys)
             if (!keys.Contains(k, StringComparer.OrdinalIgnoreCase))
                 keys.Add(k);
@@ -89,7 +102,7 @@ internal sealed class UsageManager : IDisposable
         return keys;
     }
 
-    private static (ProviderKind Kind, string Name) DescribeKey(string key)
+    public static (ProviderKind Kind, string Name) DescribeKey(string key)
     {
         string lower = key.ToLowerInvariant();
         if (lower == "claude") return (ProviderKind.Claude, "Claude");
@@ -99,6 +112,14 @@ internal sealed class UsageManager : IDisposable
         if (lower == "cursor") return (ProviderKind.Cursor, "Cursor");
         if (lower == "antigravity") return (ProviderKind.Antigravity, "Antigravity");
         if (lower == "grokbuild") return (ProviderKind.GrokBuild, "Grok Build");
+        if (lower == "copilot") return (ProviderKind.Copilot, "GitHub Copilot");
+        if (lower == "gemini") return (ProviderKind.Gemini, "Gemini CLI");
+        if (lower == "ollama") return (ProviderKind.Ollama, "Ollama");
+        if (lower == "amp") return (ProviderKind.Amp, "Amp");
+        if (lower == "kiro") return (ProviderKind.Kiro, "Kiro");
+        if (lower == "openrouter") return (ProviderKind.OpenRouter, "OpenRouter");
+        if (lower == "zai") return (ProviderKind.Zai, "Z.ai");
+        if (lower == "opencode") return (ProviderKind.OpenCode, "OpenCode");
         return (ProviderKind.Claude, key);
     }
 
@@ -108,7 +129,7 @@ internal sealed class UsageManager : IDisposable
         CancellationTokenSource? toCancel = null;
         lock (_gate)
         {
-            if (_inFlight.Remove(key, out toCancel)) { }
+            _inFlight.Remove(key, out toCancel);
             _snapshots.Remove(key);
             foreach (string ak in _alertTrack.Keys.Where(k => k.StartsWith(key + "|", StringComparison.OrdinalIgnoreCase)).ToList())
                 _alertTrack.Remove(ak);
@@ -140,6 +161,59 @@ internal sealed class UsageManager : IDisposable
         Changed?.Invoke();
     }
 
+    public async Task<ResetConsumeResult> ConsumeBankedResetAsync(string providerKey, Settings settings, CancellationToken ct)
+    {
+        if (!settings.AllowUseBankedResets)
+            return new ResetConsumeResult(false, "Banked reset redemption disabled");
+
+        ProviderSnapshot? snap;
+        lock (_gate)
+        {
+            if (_consuming.Contains(providerKey))
+                return new ResetConsumeResult(false, "Reset already in progress");
+            _snapshots.TryGetValue(providerKey, out snap);
+            if (snap is null || snap.BankedResets is not { CanConsume: true, AvailableCount: > 0 })
+                return new ResetConsumeResult(false, "No usable reset credit");
+            _consuming.Add(providerKey);
+        }
+        Changed?.Invoke();
+
+        try
+        {
+            ResetConsumeResult res = snap.Kind switch
+            {
+                ProviderKind.Codex => await CodexProvider.ConsumeBankedResetAsync(
+                    CodexProvider.ResolveCodexHomeForKey(providerKey),
+                    snap.BankedResets!.NextCreditId,
+                    ct).ConfigureAwait(false),
+                ProviderKind.Zai => await ExtraProviders.ConsumeZaiBankedResetAsync(
+                    snap.BankedResets!.NextCreditId,
+                    ct).ConfigureAwait(false),
+                _ => new ResetConsumeResult(false, "Not supported by provider CLI"),
+            };
+
+            AlertTriggered?.Invoke(new UsageAlert(
+                snap.Key,
+                snap.Name,
+                "banked_reset",
+                "Banked reset",
+                UsageAlertKind.BankedResetUsed,
+                0,
+                null,
+                CustomStatus: res.Message));
+
+            if (res.Succeeded)
+                _ = RefreshAllAsync(settings, force: true, allowAlerts: false);
+
+            return res;
+        }
+        finally
+        {
+            lock (_gate) _consuming.Remove(providerKey);
+            Changed?.Invoke();
+        }
+    }
+
     public Task RefreshAllAsync(Settings settings, bool force, bool allowAlerts)
     {
         if (_disposed) return Task.CompletedTask;
@@ -156,91 +230,95 @@ internal sealed class UsageManager : IDisposable
         {
             lock (_gate)
             {
-                var enabledKeys = KnownProviderKeys(settings).Where(settings.IsEnabled).ToList();
+                var enabledKeys = KnownProviderKeys(settings)
+                    .Where(k => settings.IsEnabled(k) && IsT3NativeKind(DescribeKey(k).Kind))
+                    .ToList();
                 needT3 = enabledKeys.Any(k => !_snapshots.TryGetValue(k, out var s) ||
                     s.CheckedAt is not DateTimeOffset ct || (now - ct) >= TimeSpan.FromMinutes(5) || s.IsStale);
             }
         }
-        if (!needT3) return;
 
-        CancellationTokenSource cts;
-        lock (_gate)
+        var coveredKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (needT3)
         {
-            if (_t3InFlight is not null) return;
-            cts = new CancellationTokenSource();
-            _t3InFlight = cts;
-            foreach (string k in _snapshots.Keys.ToList())
-                if (settings.IsEnabled(k))
-                    _snapshots[k] = _snapshots[k] with { IsRefreshing = true };
-        }
-        Changed?.Invoke();
-
-        try
-        {
-            var res = await T3CodeProvider.ReadAsync(forceRefresh: force, cts.Token).ConfigureAwait(false);
-            if (cts.IsCancellationRequested || _disposed) return;
-
-            var coveredKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var alerts = new List<UsageAlert>();
-
+            CancellationTokenSource? cts = null;
             lock (_gate)
             {
-                _t3Error = res.Available ? null : res.Error;
-                if (res.Available)
+                if (_t3InFlight is null)
                 {
-                    bool t3HasCodex = res.Snapshots.Any(s => s.Kind == ProviderKind.Codex);
-                    if (t3HasCodex)
+                    cts = new CancellationTokenSource();
+                    _t3InFlight = cts;
+                    foreach (string k in _snapshots.Keys.ToList())
+                        if (settings.IsEnabled(k) && IsT3NativeKind(_snapshots[k].Kind))
+                            _snapshots[k] = _snapshots[k] with { IsRefreshing = true };
+                }
+            }
+            if (cts is not null)
+            {
+                Changed?.Invoke();
+                try
+                {
+                    var res = await T3CodeProvider.ReadAsync(forceRefresh: force, cts.Token).ConfigureAwait(false);
+                    if (cts.IsCancellationRequested || _disposed) return;
+
+                    var alerts = new List<UsageAlert>();
+                    var autoConsumeKeys = new List<string>();
+
+                    lock (_gate)
                     {
-                        foreach (var prof in CodexProvider.DiscoverProfiles(settings.MultiAccountCodex))
+                        _t3Error = res.Available ? null : res.Error;
+                        if (res.Available)
                         {
-                            coveredKeys.Add(prof.Key);
-                            if (!res.Snapshots.Any(s => string.Equals(s.Key, prof.Key, StringComparison.OrdinalIgnoreCase)))
-                                _snapshots.Remove(prof.Key);
+                            bool t3HasCodex = res.Snapshots.Any(s => s.Kind == ProviderKind.Codex);
+                            if (t3HasCodex)
+                            {
+                                foreach (var prof in CodexProvider.DiscoverProfiles(settings.MultiAccountCodex))
+                                {
+                                    coveredKeys.Add(prof.Key);
+                                    if (!res.Snapshots.Any(s => string.Equals(s.Key, prof.Key, StringComparison.OrdinalIgnoreCase)))
+                                        _snapshots.Remove(prof.Key);
+                                }
+                            }
+
+                            foreach (var snap in res.Snapshots)
+                            {
+                                if (!settings.IsEnabled(snap.Key)) continue;
+                                coveredKeys.Add(snap.Key);
+                                _snapshots[snap.Key] = snap;
+                                if (allowAlerts) EvaluateAlertsLocked(snap, settings, alerts, autoConsumeKeys);
+                            }
+                            foreach (string k in _snapshots.Keys.ToList())
+                                if (_snapshots[k].IsRefreshing && coveredKeys.Contains(k))
+                                    _snapshots[k] = _snapshots[k] with { IsRefreshing = false };
+                        }
+                        else if (settings.IsEnabled("grokbuild"))
+                        {
+                            _snapshots.TryGetValue("grokbuild", out var prev);
+                            var baseSnap = prev ?? new ProviderSnapshot(
+                                "grokbuild", ProviderKind.GrokBuild, "Grok Build", null, "T3 Code",
+                                Array.Empty<QuotaWindow>(), null, null);
+                            _snapshots["grokbuild"] = baseSnap.WithFailureKeepingReading(
+                                ProviderFailureKind.T3Unavailable, res.Error ?? "T3 Code unavailable");
+                            coveredKeys.Add("grokbuild");
                         }
                     }
-
-                    foreach (var snap in res.Snapshots)
-                    {
-                        if (!settings.IsEnabled(snap.Key)) continue;
-                        coveredKeys.Add(snap.Key);
-                        _snapshots[snap.Key] = snap;
-                        if (allowAlerts) EvaluateAlertsLocked(snap, settings, alerts);
-                    }
-                    foreach (string k in _snapshots.Keys.ToList())
-                        if (_snapshots[k].IsRefreshing && coveredKeys.Contains(k))
-                            _snapshots[k] = _snapshots[k] with { IsRefreshing = false };
+                    Changed?.Invoke();
+                    foreach (var a in alerts) AlertTriggered?.Invoke(a);
+                    foreach (string ck in autoConsumeKeys) _ = ConsumeBankedResetAsync(ck, settings, CancellationToken.None);
                 }
-                else
+                finally
                 {
-                    // Mark T3-only cards (e.g. Grok Build) as unavailable while keeping any previous reading.
-                    if (settings.IsEnabled("grokbuild"))
+                    lock (_gate)
                     {
-                        _snapshots.TryGetValue("grokbuild", out var prev);
-                        var baseSnap = prev ?? new ProviderSnapshot(
-                            "grokbuild", ProviderKind.GrokBuild, "Grok Build", null, "T3 Code",
-                            Array.Empty<QuotaWindow>(), null, null);
-                        _snapshots["grokbuild"] = baseSnap.WithFailureKeepingReading(
-                            ProviderFailureKind.T3Unavailable, res.Error ?? "T3 Code unavailable");
-                        coveredKeys.Add("grokbuild");
+                        if (ReferenceEquals(_t3InFlight, cts)) _t3InFlight = null;
                     }
+                    cts.Dispose();
+                    Changed?.Invoke();
                 }
             }
-            Changed?.Invoke();
-            foreach (var a in alerts) AlertTriggered?.Invoke(a);
+        }
 
-            // For any enabled non-Grok provider not covered by T3 (e.g. Cursor desktop or if T3 isn't running),
-            // run its direct standalone reader cleanly.
-            await RefreshStandaloneAsync(settings, force, allowAlerts, skipKeys: coveredKeys).ConfigureAwait(false);
-        }
-        finally
-        {
-            lock (_gate)
-            {
-                if (ReferenceEquals(_t3InFlight, cts)) _t3InFlight = null;
-            }
-            cts.Dispose();
-            Changed?.Invoke();
-        }
+        await RefreshStandaloneAsync(settings, force, allowAlerts, skipKeys: coveredKeys).ConfigureAwait(false);
     }
 
     private Task RefreshStandaloneAsync(Settings settings, bool force, bool allowAlerts, HashSet<string>? skipKeys = null)
@@ -277,9 +355,24 @@ internal sealed class UsageManager : IDisposable
 
         if (ShouldQuery("cursor"))
             tasks.Add(RunProviderAsync("cursor", (prev, ct) => CursorProvider.ReadAsync(prev, ct), settings, allowAlerts));
-
         if (ShouldQuery("antigravity"))
             tasks.Add(RunProviderAsync("antigravity", (prev, ct) => AntigravityProvider.ReadAsync(prev, ct), settings, allowAlerts));
+        if (ShouldQuery("copilot"))
+            tasks.Add(RunProviderAsync("copilot", (prev, ct) => CopilotProvider.ReadAsync(prev, ct), settings, allowAlerts));
+        if (ShouldQuery("gemini"))
+            tasks.Add(RunProviderAsync("gemini", (prev, ct) => ExtraProviders.ReadGeminiAsync(prev, ct), settings, allowAlerts));
+        if (ShouldQuery("ollama"))
+            tasks.Add(RunProviderAsync("ollama", (prev, ct) => ExtraProviders.ReadOllamaAsync(prev, ct), settings, allowAlerts));
+        if (ShouldQuery("amp"))
+            tasks.Add(RunProviderAsync("amp", (prev, ct) => ExtraProviders.ReadAmpAsync(prev, ct), settings, allowAlerts));
+        if (ShouldQuery("kiro"))
+            tasks.Add(RunProviderAsync("kiro", (prev, ct) => ExtraProviders.ReadKiroAsync(prev, ct), settings, allowAlerts));
+        if (ShouldQuery("openrouter"))
+            tasks.Add(RunProviderAsync("openrouter", (prev, ct) => ExtraProviders.ReadOpenRouterAsync(prev, ct), settings, allowAlerts));
+        if (ShouldQuery("zai"))
+            tasks.Add(RunProviderAsync("zai", (prev, ct) => ExtraProviders.ReadZaiAsync(prev, ct), settings, allowAlerts));
+        if (ShouldQuery("opencode"))
+            tasks.Add(RunProviderAsync("opencode", (prev, ct) => ExtraProviders.ReadOpenCodeAsync(prev, ct), settings, allowAlerts));
 
         return tasks.Count == 0 ? Task.CompletedTask : Task.WhenAll(tasks);
     }
@@ -315,15 +408,17 @@ internal sealed class UsageManager : IDisposable
             if (cts.IsCancellationRequested || _disposed) return;
 
             var alerts = new List<UsageAlert>();
+            var autoConsumeKeys = new List<string>();
             lock (_gate)
             {
                 if (!settings.IsEnabled(key)) return;
                 _snapshots[key] = fresh with { IsRefreshing = false };
                 if (allowAlerts && fresh.HasValidReading && !fresh.IsStale)
-                    EvaluateAlertsLocked(fresh, settings, alerts);
+                    EvaluateAlertsLocked(fresh, settings, alerts, autoConsumeKeys);
             }
             Changed?.Invoke();
             foreach (var a in alerts) AlertTriggered?.Invoke(a);
+            foreach (string ck in autoConsumeKeys) _ = ConsumeBankedResetAsync(ck, settings, CancellationToken.None);
         }
         catch (OperationCanceledException) { }
         catch (Exception e)
@@ -347,10 +442,16 @@ internal sealed class UsageManager : IDisposable
         }
     }
 
-    private void EvaluateAlertsLocked(ProviderSnapshot snap, Settings settings, List<UsageAlert> alerts)
+    private void EvaluateAlertsLocked(ProviderSnapshot snap, Settings settings, List<UsageAlert> alerts, List<string> autoConsumeKeys)
     {
-        if (!settings.AlertNearLimit && !settings.AlertReached && !settings.AlertReset) return;
+        bool checkAlerts = settings.AlertNearLimit || settings.AlertReached || settings.AlertReset;
+        bool canAutoConsume = settings.AllowUseBankedResets && settings.AutoUseBankedResetAtLimit &&
+            snap.BankedResets is { CanConsume: true, AvailableCount: > 0 } &&
+            !_consuming.Contains(snap.Key);
+        if (!checkAlerts && !canAutoConsume) return;
+
         double threshold = settings.AlertThresholdUsedPercent;
+        bool triggerAutoConsume = false;
 
         foreach (var w in snap.Windows)
         {
@@ -358,12 +459,12 @@ internal sealed class UsageManager : IDisposable
             double used = w.ClampedUsed;
             if (!_alertTrack.TryGetValue(trackKey, out var prev))
             {
-                // Baseline on first valid observation without spamming alerts on startup.
                 _alertTrack[trackKey] = new WindowAlertTrack(
                     used,
                     w.ResetsAt,
                     NearFired: used >= threshold,
-                    ReachedFired: used >= 99.5);
+                    ReachedFired: used >= 99.5,
+                    AutoResetFired: false);
                 continue;
             }
 
@@ -372,6 +473,7 @@ internal sealed class UsageManager : IDisposable
 
             bool nearFired = prev.NearFired;
             bool reachedFired = prev.ReachedFired;
+            bool autoFired = prev.AutoResetFired;
 
             if (windowReset)
             {
@@ -379,14 +481,23 @@ internal sealed class UsageManager : IDisposable
                     alerts.Add(new UsageAlert(snap.Key, snap.Name, w.Id, w.Label, UsageAlertKind.Reset, used, w.ResetsAt));
                 nearFired = false;
                 reachedFired = false;
+                autoFired = false;
             }
 
-            if (used >= 99.5 && !reachedFired)
+            if (used >= 99.5)
             {
-                reachedFired = true;
-                nearFired = true;
-                if (settings.AlertReached)
-                    alerts.Add(new UsageAlert(snap.Key, snap.Name, w.Id, w.Label, UsageAlertKind.Reached, used, w.ResetsAt));
+                if (!reachedFired)
+                {
+                    reachedFired = true;
+                    nearFired = true;
+                    if (settings.AlertReached)
+                        alerts.Add(new UsageAlert(snap.Key, snap.Name, w.Id, w.Label, UsageAlertKind.Reached, used, w.ResetsAt));
+                }
+                if (canAutoConsume && !autoFired)
+                {
+                    autoFired = true;
+                    triggerAutoConsume = true;
+                }
             }
             else if (used >= threshold && !nearFired)
             {
@@ -395,8 +506,11 @@ internal sealed class UsageManager : IDisposable
                     alerts.Add(new UsageAlert(snap.Key, snap.Name, w.Id, w.Label, UsageAlertKind.NearLimit, used, w.ResetsAt));
             }
 
-            _alertTrack[trackKey] = new WindowAlertTrack(used, w.ResetsAt, nearFired, reachedFired);
+            _alertTrack[trackKey] = new WindowAlertTrack(used, w.ResetsAt, nearFired, reachedFired, autoFired);
         }
+
+        if (triggerAutoConsume && !autoConsumeKeys.Contains(snap.Key, StringComparer.OrdinalIgnoreCase))
+            autoConsumeKeys.Add(snap.Key);
     }
 
     public void Dispose()

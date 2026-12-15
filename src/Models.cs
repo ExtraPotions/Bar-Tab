@@ -7,6 +7,14 @@ internal enum ProviderKind
     Cursor,
     Antigravity,
     GrokBuild,
+    Copilot,
+    Gemini,
+    Ollama,
+    Amp,
+    Kiro,
+    OpenRouter,
+    Zai,
+    OpenCode,
 }
 
 internal enum DisplayMagnitude
@@ -40,6 +48,7 @@ internal enum ProviderFailureKind
     None,
     CliNotFound,
     NotSignedIn,
+    ApiKeyMissing,
     SessionExpired,
     NoSubscriptionQuotas,
     Offline,
@@ -60,7 +69,13 @@ internal sealed record QuotaWindow(
     public double PercentLeft => Math.Clamp(100.0 - UsedPercent, 0, 100);
 }
 
-internal sealed record BankedResets(int AvailableCount, DateTimeOffset? NextExpiresAt);
+internal sealed record BankedResets(
+    int AvailableCount,
+    DateTimeOffset? NextExpiresAt,
+    bool CanConsume = false,
+    string? NextCreditId = null);
+
+internal sealed record ResetConsumeResult(bool Succeeded, string Message);
 
 internal sealed record ProviderSnapshot(
     string Key,
@@ -126,6 +141,7 @@ internal enum UsageAlertKind
     NearLimit,
     Reached,
     Reset,
+    BankedResetUsed,
 }
 
 internal sealed record UsageAlert(
@@ -135,4 +151,5 @@ internal sealed record UsageAlert(
     string WindowLabel,
     UsageAlertKind Kind,
     double UsedPercent,
-    DateTimeOffset? ResetsAt);
+    DateTimeOffset? ResetsAt,
+    string? CustomStatus = null);

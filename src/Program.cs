@@ -91,7 +91,14 @@ internal static class Program
                     new QuotaWindow("5h", "5-hour", 0, now.AddHours(4).AddMinutes(55)),
                     new QuotaWindow("weekly", "Weekly", 51, now.AddDays(4).AddHours(4)),
                 },
-                new BankedResets(1, now.AddDays(11)), now.AddSeconds(-15)),
+                new BankedResets(1, now.AddDays(11), CanConsume: true), now.AddSeconds(-15)),
+            new("copilot", ProviderKind.Copilot, "GitHub Copilot", "Pro", "gh CLI",
+                new[]
+                {
+                    new QuotaWindow("chat", "Chat", 12, now.AddDays(16)),
+                    new QuotaWindow("completions", "Completions", 4, now.AddDays(16)),
+                },
+                null, now.AddMinutes(-1)),
             new("antigravity", ProviderKind.Antigravity, "Antigravity", null, "T3 Code",
                 new[]
                 {
@@ -113,9 +120,16 @@ internal static class Program
             ("claude", ProviderKind.Claude, "Claude"),
             ("codex", ProviderKind.Codex, "Codex 1 - Pro"),
             ("codex:plus", ProviderKind.Codex, "Codex 2 - Plus"),
+            ("copilot", ProviderKind.Copilot, "GitHub Copilot"),
             ("antigravity", ProviderKind.Antigravity, "Antigravity"),
             ("cursor", ProviderKind.Cursor, "Cursor"),
-            ("grokbuild", ProviderKind.GrokBuild, "Grok Build"),
+            ("gemini", ProviderKind.Gemini, "Gemini CLI"),
+            ("ollama", ProviderKind.Ollama, "Ollama"),
+            ("amp", ProviderKind.Amp, "Amp"),
+            ("kiro", ProviderKind.Kiro, "Kiro"),
+            ("openrouter", ProviderKind.OpenRouter, "OpenRouter"),
+            ("zai", ProviderKind.Zai, "Z.ai"),
+            ("opencode", ProviderKind.OpenCode, "OpenCode"),
         };
 
         var settings = new Settings
@@ -126,6 +140,8 @@ internal static class Program
             ShowTaskbarStrip = true,
             ShowTrayIcon = true,
             ShowBankedResets = true,
+            AllowUseBankedResets = true,
+            AutoUseBankedResetAtLimit = false,
             UseT3CodeSource = true,
             BackgroundRefresh = true,
             BackgroundIntervalMinutes = 15,
@@ -134,15 +150,16 @@ internal static class Program
             AlertReached = true,
             AlertReset = true,
         };
-        settings.SetEnabled("grokbuild", false);
+        settings.SetEnabled("copilot", true);
         settings.SetSelectedBucket("antigravity", "gemini_w");
 
         const float scale = 1.5f;
-        var darkUsage = FlyoutPanel.Render(new FlyoutState(FlyoutTab.Usage, sample, configurable, settings, true, null, now), scale, false, 1600, acrylic: true).Bitmap;
-        var lightUsage = FlyoutPanel.Render(new FlyoutState(FlyoutTab.Usage, sample, configurable, settings, true, null, now), scale, true, 1600, acrylic: true).Bitmap;
-        var darkGen = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsGeneral, sample, configurable, settings, true, null, now), scale, false, 1600, acrylic: true).Bitmap;
-        var darkProv = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsProviders, sample, configurable, settings, true, null, now), scale, false, 1600, acrylic: true).Bitmap;
-        var darkAlerts = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsAlerts, sample, configurable, settings, true, null, now), scale, false, 1600, acrylic: true).Bitmap;
+        bool SampleHasKey(string k) => k is "openrouter" or "zai";
+        var darkUsage = FlyoutPanel.Render(new FlyoutState(FlyoutTab.Usage, sample, configurable, settings, true, null, now, HasApiKey: SampleHasKey), scale, false, 1800, acrylic: true).Bitmap;
+        var lightUsage = FlyoutPanel.Render(new FlyoutState(FlyoutTab.Usage, sample, configurable, settings, true, null, now, HasApiKey: SampleHasKey), scale, true, 1800, acrylic: true).Bitmap;
+        var darkGen = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsGeneral, sample, configurable, settings, true, null, now, HasApiKey: SampleHasKey), scale, false, 1800, acrylic: true).Bitmap;
+        var darkProv = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsProviders, sample, configurable, settings, true, null, now, HasApiKey: SampleHasKey), scale, false, 1800, acrylic: true).Bitmap;
+        var darkAlerts = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsAlerts, sample, configurable, settings, true, null, now, HasApiKey: SampleHasKey), scale, false, 1800, acrylic: true).Bitmap;
 
         int tbH = (int)(48 * scale);
         var styles = Enum.GetValues<TaskbarStyle>();

@@ -258,6 +258,14 @@ Run-Check "read-only-and-privacy" {
         $code = Strip-CsComments (Get-Content -LiteralPath $t3Path -Raw)
         if ($code -match 'Program\.Log\([^)]*token') { $errs += "T3CodeProvider.cs must never log token" }
     }
+
+    $keyStorePath = Join-Path $Root "src\KeyStore.cs"
+    if (Test-Path -LiteralPath $keyStorePath) {
+        $code = Strip-CsComments (Get-Content -LiteralPath $keyStorePath -Raw)
+        if ($code -notmatch 'CryptProtectData' -or $code -notmatch 'ZeroMemory') {
+            $errs += "KeyStore.cs must encrypt API keys with DPAPI and zero plaintext buffers"
+        }
+    } else { $errs += "Missing src/KeyStore.cs" }
     return $errs
 }
 

@@ -143,7 +143,13 @@ internal static class Native
     [DllImport("uxtheme.dll", EntryPoint = "#135")] public static extern int SetPreferredAppMode(int mode);
     [DllImport("uxtheme.dll", EntryPoint = "#136")] public static extern void FlushMenuThemes();
 
-    public const int WS_CHILD = 0x40000000, WS_CLIPSIBLINGS = 0x04000000, WS_THICKFRAME = 0x00040000, WS_POPUP = unchecked((int)0x80000000);
+    public const int WS_CHILD = 0x40000000, WS_VISIBLE = 0x10000000, WS_TABSTOP = 0x00010000,
+        WS_BORDER = 0x00800000, WS_CAPTION = 0x00C00000, WS_SYSMENU = 0x00080000,
+        WS_CLIPSIBLINGS = 0x04000000, WS_THICKFRAME = 0x00040000, WS_POPUP = unchecked((int)0x80000000);
+    public const int WS_EX_CLIENTEDGE = 0x00000200, WS_EX_DLGMODALFRAME = 0x00000001;
+    public const int ES_AUTOHSCROLL = 0x0080, ES_PASSWORD = 0x0020, BS_DEFPUSHBUTTON = 0x0001, BS_PUSHBUTTON = 0x0000;
+    public const int WM_SETFONT = 0x0030, WM_COMMAND = 0x0111, VK_RETURN = 0x0D;
+    public const int SM_CXSCREEN = 0, SM_CYSCREEN = 1;
     public const int WS_EX_LAYERED = 0x80000, WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x80,
         WS_EX_TOPMOST = 0x8, WS_EX_TRANSPARENT = 0x20;
     public const int WM_NULL = 0, WM_RBUTTONUP = 0x0205, WM_NCRBUTTONUP = 0x00A5, WM_MOUSEACTIVATE = 0x0021, MA_NOACTIVATE = 3;
@@ -160,6 +166,17 @@ internal static class Native
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern bool Shell_NotifyIconW(uint dwMessage, ref NOTIFYICONDATAW lpData);
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("user32.dll")] public static extern bool EnableWindow(IntPtr hwnd, bool enable);
+    [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLengthW(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr hwnd, char[] buf, int maxCount);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] public static extern bool IsDialogMessageW(IntPtr hDlg, ref MSG msg);
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr CreateFontW(int h, int w, int esc, int ori, int weight, uint italic, uint under, uint strike,
+        uint charset, uint outPrec, uint clipPrec, uint quality, uint pitchAndFamily, string face);
+    [DllImport("gdi32.dll")] public static extern IntPtr GetStockObject(int fnObject);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string? cls, string? name);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string? cls, string? name);

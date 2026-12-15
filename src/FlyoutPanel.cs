@@ -23,7 +23,10 @@ internal sealed record FlyoutState(
     Settings Settings,
     bool StartupEnabled,
     UpdateInfo? Update,
-    DateTimeOffset Now);
+    DateTimeOffset Now,
+    string? ConfirmResetKey = null,
+    Func<string, bool>? IsConsumingReset = null,
+    Func<string, bool>? HasApiKey = null);
 
 internal sealed class FlyoutPanel : Win32Window
 {
@@ -376,7 +379,7 @@ internal sealed class FlyoutPanel : Win32Window
         float y = headerH + (int)(10 * scale) - clampedScroll;
         if (!inSettings)
         {
-            DrawUsageBody(g, state, pad, innerW, ref y, scale, light, cardBg, border, divider, fg, muted, hoverFill,
+            DrawUsageBody(g, state, pad, innerW, ref y, scale, light, cardBg, border, divider, fg, muted, hoverFill, accent,
                 semibold13, semibold12, semibold11, regular12, regular11, fmtLeft, fmtRight, fmtCenter,
                 fgBrush, mutedBrush, bodyClip, hoverKey, hits);
         }
@@ -427,9 +430,9 @@ internal sealed class FlyoutPanel : Win32Window
         float rowH = 34 * s;
         return state.Tab switch
         {
-            FlyoutTab.SettingsGeneral => (int)MathF.Ceiling(topPad + tabBarH + 11 * rowH + 10 * s + 34 * s),
+            FlyoutTab.SettingsGeneral => (int)MathF.Ceiling(topPad + tabBarH + 12 * rowH + 10 * s + 34 * s),
             FlyoutTab.SettingsProviders => (int)MathF.Ceiling(topPad + tabBarH + MeasureProvidersHeight(state, s) + 12 * s),
-            FlyoutTab.SettingsAlerts => (int)MathF.Ceiling(topPad + tabBarH + 6 * rowH + 12 * s),
+            FlyoutTab.SettingsAlerts => (int)MathF.Ceiling(topPad + tabBarH + 7 * rowH + 12 * s),
             _ => (int)(260 * s),
         };
     }
@@ -469,7 +472,10 @@ internal sealed class FlyoutPanel : Win32Window
             if (i < snap.Windows.Count - 1) h += 10 * s;
         }
         if (settings.ShowBankedResets && snap.BankedResets is not null)
-            h += 10 * s + 16 * s;
+        {
+            bool showBtn = settings.AllowUseBankedResets && snap.BankedResets.CanConsume;
+            h += 10 * s + (showBtn ? 24 * s : 16 * s);
+        }
         if (snap.IsStale && !string.IsNullOrWhiteSpace(snap.FailureMessage))
             h += 10 * s + 24 * s;
         return h;
@@ -477,7 +483,7 @@ internal sealed class FlyoutPanel : Win32Window
 
     private static void DrawUsageBody(
         Graphics g, FlyoutState state, int pad, int innerW, ref float y, float s, bool light,
-        Color cardBg, Color border, Color divider, Color fg, Color muted, Color hoverFill,
+        Color cardBg, Color border, Color divider, Color fg, Color muted, Color hoverFill, Color accent,
         Font semibold13, Font semibold12, Font semibold11, Font regular12, Font regular11,
         StringFormat fmtLeft, StringFormat fmtRight, StringFormat fmtCenter,
         Brush fgBrush, Brush mutedBrush, Rectangle bodyClip, string? hoverKey, List<FlyoutHit> hits)
@@ -564,13 +570,23 @@ internal sealed class FlyoutPanel : Win32Window
                     if (!snap.IsRefreshing)
                     {
                         int offW = (int)(58 * s);
-                        int retryW = (int)(50 * s);
                         int btnH = (int)(24 * s);
                         var offBtn = new Rectangle((int)(cx + cw - offW), (int)cy, offW, btnH);
-                        var retryBtn = new Rectangle(offBtn.Left - (int)(6 * s) - retryW, (int)cy, retryW, btnH);
-                        DrawButton(g, retryBtn, "Retry", semibold11, hoverFill, fg, border, hoverKey == $"retry:{snap.Key}", s);
+                        bool needsKey = Settings.SupportsApiKey(snap.Key) &&
+                            snap.FailureKind is ProviderFailureKind.ApiKeyMissing or ProviderFailureKind.SessionExpired;
+                        int actW = (int)((needsKey ? 58 : 50) * s);
+                        var actBtn = new Rectangle(offBtn.Left - (int)(6 * s) - actW, (int)cy, actW, btnH);
+                        if (needsKey)
+                        {
+                            DrawButton(g, actBtn, "API key", semibold11, hoverFill, fg, border, hoverKey == $"apikey:{snap.Key}", s);
+                            AddClippedHit(hits, bodyClip, actBtn, "apikey", snap.Key);
+                        }
+                        else
+                        {
+                            DrawButton(g, actBtn, "Retry", semibold11, hoverFill, fg, border, hoverKey == $"retry:{snap.Key}", s);
+                            AddClippedHit(hits, bodyClip, actBtn, "retry", snap.Key);
+                        }
                         DrawButton(g, offBtn, "Turn off", semibold11, hoverFill, muted, border, hoverKey == $"disable:{snap.Key}", s);
-                        AddClippedHit(hits, bodyClip, retryBtn, "retry", snap.Key);
                         AddClippedHit(hits, bodyClip, offBtn, "disable", snap.Key);
                     }
                 }
@@ -612,9 +628,40 @@ internal sealed class FlyoutPanel : Win32Window
                         cy += 8 * s;
                         g.DrawLine(divPen, cx, cy, cx + cw, cy);
                         cy += 4 * s;
+                        bool canUse = state.Settings.AllowUseBankedResets && banked.CanConsume;
+                        float rowHeight = canUse ? 22 * s : 14 * s;
+                        bool confirming = canUse && string.Equals(state.ConfirmResetKey, snap.Key, StringComparison.OrdinalIgnoreCase);
+                        bool consuming = canUse && (state.IsConsumingReset?.Invoke(snap.Key) ?? false);
+
+                        float textW = canUse ? cw - (confirming ? 124 * s : 76 * s) : cw;
                         g.DrawString(Formatters.FormatBankedResets(banked), regular11, mutedBrush,
-                            new RectangleF(cx, cy, cw, 14 * s), fmtLeft);
-                        cy += 14 * s;
+                            new RectangleF(cx, cy, textW, rowHeight), fmtLeft);
+
+                        if (consuming)
+                        {
+                            g.DrawString("Applying...", regular11, mutedBrush, new RectangleF(cx, cy, cw, rowHeight), fmtRight);
+                        }
+                        else if (confirming)
+                        {
+                            int cancelW = (int)(52 * s);
+                            int confirmW = (int)(60 * s);
+                            int bh = (int)(22 * s);
+                            var cancelBtn = new Rectangle((int)(cx + cw - cancelW), (int)cy, cancelW, bh);
+                            var confirmBtn = new Rectangle(cancelBtn.Left - (int)(5 * s) - confirmW, (int)cy, confirmW, bh);
+                            DrawButton(g, confirmBtn, "Confirm", semibold11, accent, light ? Color.White : Color.FromArgb(18, 18, 18),
+                                accent, hoverKey == $"confirm_reset:{snap.Key}", s, solidAccent: true);
+                            DrawButton(g, cancelBtn, "Cancel", semibold11, hoverFill, muted, border, hoverKey == $"cancel_reset:{snap.Key}", s);
+                            AddClippedHit(hits, bodyClip, confirmBtn, "confirm_reset", snap.Key);
+                            AddClippedHit(hits, bodyClip, cancelBtn, "cancel_reset", snap.Key);
+                        }
+                        else if (canUse)
+                        {
+                            int useW = (int)(68 * s);
+                            var useBtn = new Rectangle((int)(cx + cw - useW), (int)cy, useW, (int)(22 * s));
+                            DrawButton(g, useBtn, "Use reset", semibold11, hoverFill, fg, border, hoverKey == $"use_reset:{snap.Key}", s);
+                            AddClippedHit(hits, bodyClip, useBtn, "use_reset", snap.Key);
+                        }
+                        cy += rowHeight;
                     }
 
                     if (snap.IsStale && !string.IsNullOrWhiteSpace(snap.FailureMessage))
@@ -679,6 +726,9 @@ internal sealed class FlyoutPanel : Win32Window
                 regular12, semibold11, fgBrush, mutedBrush, cardBg, border, hoverFill, bodyClip, hoverKey, hits, s);
 
             DrawToggleRow(g, pad, innerW, ref y, rowH, "Banked resets", set.ShowBankedResets, "toggle", "banked",
+                regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
+
+            DrawToggleRow(g, pad, innerW, ref y, rowH, "Use banked resets", set.AllowUseBankedResets, "toggle", "usebanked",
                 regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
 
             DrawSegmentedRow(g, pad, innerW, ref y, rowH, "Style",
@@ -755,10 +805,21 @@ internal sealed class FlyoutPanel : Win32Window
                 DrawingUtils.DrawProviderIcon(g, new RectangleF(badgeX, y + (34 * s - badgeSz) / 2f, badgeSz, badgeSz),
                     kind, 0, light, !enabled, s);
 
+                bool supportsKey = Settings.SupportsApiKey(key);
+                float nameMaxW = supportsKey ? innerW - 196 * s : innerW - 140 * s;
                 g.DrawString(name, regular12, enabled ? fgBrush : mutedBrush,
-                    new RectangleF(badgeX + badgeSz + 8 * s, y, innerW - 140 * s, 34 * s), fmtLeft);
+                    new RectangleF(badgeX + badgeSz + 8 * s, y, nameMaxW, 34 * s), fmtLeft);
 
                 var swRect = new RectangleF(pad + innerW - 44 * s, y + (34 * s - 20 * s) / 2f, 36 * s, 20 * s);
+                if (supportsKey)
+                {
+                    bool hasKey = state.HasApiKey?.Invoke(key) ?? KeyStore.HasKey(key);
+                    int keyW = (int)(50 * s);
+                    int keyH = (int)(22 * s);
+                    var keyBtn = new Rectangle((int)(swRect.X - keyW - 8 * s), (int)(y + (34 * s - keyH) / 2f), keyW, keyH);
+                    DrawButton(g, keyBtn, hasKey ? "Key set" : "Key", semibold11, hoverFill, hasKey ? fg : muted, border, hoverKey == $"apikey:{key}", s);
+                    AddClippedHit(hits, bodyClip, keyBtn, "apikey", key);
+                }
                 DrawingUtils.DrawToggleSwitch(g, swRect, enabled, hoverKey == $"provider:{key}", light, s);
                 AddClippedHit(hits, bodyClip, Rectangle.Round(swRect), "provider", key);
 
@@ -820,6 +881,9 @@ internal sealed class FlyoutPanel : Win32Window
                 regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
 
             DrawToggleRow(g, pad, innerW, ref y, rowH, "Reset alert", set.AlertReset, "toggle", "alertreset",
+                regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
+
+            DrawToggleRow(g, pad, innerW, ref y, rowH, "Auto-use reset at 100%", set.AutoUseBankedResetAtLimit, "toggle", "autobanked",
                 regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
         }
     }

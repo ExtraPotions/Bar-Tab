@@ -4,11 +4,33 @@ using System.Text.Json.Serialization;
 
 namespace BarTab;
 
-// Only preferences are saved on disk. Usage readings and tokens stay in memory only.
+// Only preferences are saved on disk. Usage readings stay in memory only;
+// optional API keys are stored separately via Windows DPAPI in KeyStore.
 internal sealed class Settings
 {
     public const string AllMonitors = "all";
     public const string PrimaryMonitor = "primary";
+
+    private static readonly HashSet<string> OptionalProviderKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "copilot",
+        "gemini",
+        "ollama",
+        "amp",
+        "kiro",
+        "openrouter",
+        "zai",
+        "opencode",
+    };
+
+    private static readonly HashSet<string> ApiKeyProviderKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ollama",
+        "amp",
+        "openrouter",
+        "zai",
+        "opencode",
+    };
 
     public DisplayMagnitude Magnitude { get; set; } = DisplayMagnitude.Left;
     public CountdownStyle Countdown { get; set; } = CountdownStyle.Detailed;
@@ -18,6 +40,8 @@ internal sealed class Settings
     public bool ShowTaskbarStrip { get; set; } = true;
     public bool ShowTrayIcon { get; set; } = false;
     public bool ShowBankedResets { get; set; } = true;
+    public bool AllowUseBankedResets { get; set; } = false;
+    public bool AutoUseBankedResetAtLimit { get; set; } = false;
     public bool DailyUpdateCheck { get; set; } = true;
     public bool UseT3CodeSource { get; set; } = false;
     public bool MultiAccountCodex { get; set; } = true;
@@ -30,6 +54,7 @@ internal sealed class Settings
     public bool AlertReset { get; set; } = false;
 
     public List<string> DisabledProviders { get; set; } = new();
+    public List<string> EnabledOptionalProviders { get; set; } = new();
     public Dictionary<string, string> SelectedBuckets { get; set; } = new();
     public List<string> ProviderOrder { get; set; } = new()
     {
@@ -38,15 +63,36 @@ internal sealed class Settings
         "cursor",
         "antigravity",
         "grokbuild",
+        "copilot",
+        "gemini",
+        "ollama",
+        "amp",
+        "kiro",
+        "openrouter",
+        "zai",
+        "opencode",
     };
 
     public DateTimeOffset? LastUpdateCheckUtc { get; set; }
 
-    public bool IsEnabled(string key) =>
-        !DisabledProviders.Contains(key, StringComparer.OrdinalIgnoreCase);
+    public static bool IsOptionalProvider(string key) => OptionalProviderKeys.Contains(key);
+    public static bool SupportsApiKey(string key) => ApiKeyProviderKeys.Contains(key);
+
+    public bool IsEnabled(string key)
+    {
+        if (OptionalProviderKeys.Contains(key))
+            return EnabledOptionalProviders.Contains(key, StringComparer.OrdinalIgnoreCase);
+        return !DisabledProviders.Contains(key, StringComparer.OrdinalIgnoreCase);
+    }
 
     public void SetEnabled(string key, bool enabled)
     {
+        if (OptionalProviderKeys.Contains(key))
+        {
+            EnabledOptionalProviders.RemoveAll(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
+            if (enabled) EnabledOptionalProviders.Add(key.ToLowerInvariant());
+            return;
+        }
         DisabledProviders.RemoveAll(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
         if (!enabled) DisabledProviders.Add(key);
     }
@@ -71,7 +117,6 @@ internal sealed class Settings
     {
         int exact = ProviderOrder.FindIndex(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
         if (exact >= 0) return exact;
-        // Sub-accounts (e.g. codex:acct2) sort right after their parent provider.
         int colon = key.IndexOf(':');
         if (colon > 0)
         {
@@ -121,6 +166,8 @@ internal sealed class Settings
                         loaded.BackgroundIntervalMinutes = 15;
                     if (loaded.AlertThresholdUsedPercent is not (75 or 80 or 90))
                         loaded.AlertThresholdUsedPercent = 80;
+                    if (!loaded.AllowUseBankedResets)
+                        loaded.AutoUseBankedResetAtLimit = false;
                     return loaded;
                 }
             }

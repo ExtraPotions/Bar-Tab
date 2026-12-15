@@ -204,6 +204,7 @@ internal static class ClaudeProvider
             if (windows.Count == 0)
                 return baseSnap.WithFailureKeepingReading(ProviderFailureKind.IncompatibleResponse, "No active usage windows");
 
+            BankedResets? banked = ParseBankedResets(limits, now);
             return new ProviderSnapshot(
                 baseSnap.Key,
                 ProviderKind.Claude,
@@ -211,13 +212,42 @@ internal static class ClaudeProvider
                 plan,
                 "CLI",
                 windows,
-                null,
+                banked,
                 now);
         }
         finally
         {
             foreach (var d in docs) d.Dispose();
         }
+    }
+
+    // Parses Claude's `cedar_ember` banked reset program if eligible and active.
+    private static BankedResets? ParseBankedResets(JsonElement limits, DateTimeOffset now)
+    {
+        if (!limits.TryGetProperty("cedar_ember", out var program) || program.ValueKind != JsonValueKind.Object)
+            return null;
+        if (!program.TryGetProperty("eligible", out var elig) || elig.ValueKind != JsonValueKind.True)
+            return null;
+        if (!program.TryGetProperty("grants", out var grants) || grants.ValueKind != JsonValueKind.Array)
+            return null;
+
+        int total = 0;
+        DateTimeOffset? earliest = null;
+        foreach (var grant in grants.EnumerateArray())
+        {
+            if (grant.ValueKind != JsonValueKind.Object) continue;
+            if (grant.TryGetProperty("paused", out var p) && p.ValueKind == JsonValueKind.True) continue;
+            if (grant.TryGetProperty("usable_now", out var u) && u.ValueKind == JsonValueKind.False) continue;
+            DateTimeOffset? endsAt = ParseIso(GetString(grant, "ends_at"));
+            if (endsAt is DateTimeOffset e && e <= now) continue;
+            if (!grant.TryGetProperty("resets_left", out var rl) || rl.ValueKind != JsonValueKind.Number) continue;
+            int left = rl.GetInt32();
+            if (left <= 0) continue;
+            total += left;
+            if (endsAt is DateTimeOffset e2 && (earliest is null || e2 < earliest))
+                earliest = e2;
+        }
+        return total > 0 ? new BankedResets(total, earliest, CanConsume: false) : null;
     }
 
     private static void TryAddWindow(List<QuotaWindow> windows, JsonElement parent, string prop, string id, string label)

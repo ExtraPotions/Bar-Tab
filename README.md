@@ -11,13 +11,18 @@ AI usage limits right on the Windows 11 taskbar. Each enabled provider sits left
 
 ## Providers
 
-Bar Tab asks the official CLIs you already use for a read-only usage report that starts no chat and uses no tokens, and reads Cursor's local session read-only:
+Bar Tab asks official CLIs for a read-only usage report that starts no chat and uses no tokens, reads local sessions read-only, and optionally accepts DPAPI-encrypted API keys for key-based providers:
 
-- **Claude** (`claude -p` stream-json `get_usage`)
-- **Codex** (`codex app-server` `account/rateLimits/read`, including optional multi-account `CODEX_HOME` profiles)
+- **Claude** (`claude -p` stream-json `get_usage`, including banked resets)
+- **Codex** (`codex app-server` `account/rateLimits/read`, multi-account `CODEX_HOME`, and optional banked-reset redemption via `account/rateLimitResetCredit/consume`)
 - **Cursor** (read-only `%APPDATA%\Cursor\User\globalStorage\state.vscdb` + `api2.cursor.sh`)
 - **Antigravity** (`agy usage --json` / `agy -p "/usage"`)
 - **T3 Code** (optional toggle in Settings to read from a local T3 Code server, including Grok Build and T3-scoped accounts)
+- **GitHub Copilot** (`gh api copilot_internal/user`)
+- **Gemini CLI** (read-only `~/.gemini/oauth_creds.json` + `retrieveUserQuota`)
+- **Kiro** (`kiro-cli chat --no-interactive "/usage"`)
+- **Amp** (`amp usage` CLI or API key)
+- **Ollama**, **OpenRouter**, **Z.ai** (including banked resets), and **OpenCode** (optional DPAPI-encrypted API keys stored in `%APPDATA%\BarTab\keys.dat`)
 
 Turned-off providers are never run or read, and turning one off drops its in-memory readings immediately. When a check fails, Bar Tab keeps the last valid reading marked out of date with the reason instead of showing 0%.
 
@@ -25,9 +30,9 @@ Turned-off providers are never run or read, and turning one off drops its in-mem
 
 Open Settings from the gear button in the flyout (`Ctrl+,`):
 
-- **General:** Left or Used display, Short or Detailed countdowns, banked resets, Style (Ring, Number, Percentage, Bar), Layout (Side by side, Stacked), Taskbar strip toggle, optional System tray icon toggle, Start with Windows, daily GitHub update check, T3 Code source, and multi-account Codex. The flyout follows Windows' Dark/Light theme, Transparency effects (Windows 11 Acrylic), and accent color automatically.
-- **Providers:** reorder cards, turn each provider on or off, and pick a specific taskbar bucket per provider (or leave on **Auto** for the tightest limit). Also reachable under **Taskbar bucket** in the right-click menu.
-- **Alerts:** optional background refresh (5, 10, 15, or 30 min) with Fluent alert banners near a chosen threshold, at 100%, and on reset. Pauses automatically while the PC is locked or displays are off.
+- **General:** Left or Used display, Short or Detailed countdowns, banked resets, allow using banked resets, Style (Ring, Number, Percentage, Bar), Layout (Side by side, Stacked), Taskbar strip toggle, optional System tray icon toggle, Start with Windows, daily GitHub update check, T3 Code source, and multi-account Codex. The flyout follows Windows' Dark/Light theme, Transparency effects (Windows 11 Acrylic), and accent color automatically.
+- **Providers:** reorder cards, turn each provider on or off, set DPAPI-encrypted API keys for key-based providers, and pick a specific taskbar bucket per provider (or leave on **Auto** for the tightest limit). Also reachable under **Taskbar bucket** in the right-click menu.
+- **Alerts:** optional background refresh (5, 10, 15, or 30 min) with Fluent alert banners near a chosen threshold, at 100%, on reset, and optional **Auto-use reset at 100%** for banked resets. Pauses automatically while the PC is locked or displays are off.
 
 ## Requirements
 

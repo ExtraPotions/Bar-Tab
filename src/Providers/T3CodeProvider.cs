@@ -232,7 +232,10 @@ internal static class T3CodeProvider
                 int count = rc.TryGetProperty("availableCount", out var ac) && ac.ValueKind == JsonValueKind.Number
                     ? ac.GetInt32() : 0;
                 if (count > 0)
-                    banked = new BankedResets(count, ParseIso(GetString(rc, "nextExpiresAt")));
+                {
+                    bool canConsume = kind == ProviderKind.Codex && CodexProvider.FindExecutable() is not null;
+                    banked = new BankedResets(count, ParseIso(GetString(rc, "nextExpiresAt")), CanConsume: canConsume);
+                }
             }
 
             string key = MapCanonicalKey(kind, instanceId);

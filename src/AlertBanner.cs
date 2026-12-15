@@ -24,6 +24,7 @@ internal sealed class AlertBanner : Win32Window
         string title = $"{alert.ProviderName} · {alert.WindowLabel}";
         string status = alert.Kind switch
         {
+            UsageAlertKind.BankedResetUsed => alert.CustomStatus ?? "Reset applied",
             UsageAlertKind.Reset => "Reset",
             UsageAlertKind.Reached => magnitude == DisplayMagnitude.Left ? "0% left" : "100% used",
             _ => magnitude == DisplayMagnitude.Left
@@ -32,6 +33,7 @@ internal sealed class AlertBanner : Win32Window
         };
         Color statusColor = alert.Kind switch
         {
+            UsageAlertKind.BankedResetUsed => DrawingUtils.RemainingLevelColor(100, light),
             UsageAlertKind.Reset => DrawingUtils.RemainingLevelColor(100, light),
             UsageAlertKind.Reached => DrawingUtils.RemainingLevelColor(0, light),
             _ => DrawingUtils.RemainingLevelColor(100.0 - alert.UsedPercent, light),

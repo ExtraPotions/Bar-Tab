@@ -265,20 +265,151 @@ internal static class CodexProvider
         if (count <= 0) return null;
 
         DateTimeOffset? earliest = null;
+        string? earliestId = null;
         if (rc.TryGetProperty("credits", out var list) && list.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in list.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object) continue;
                 if (GetString(item, "status") != "available") continue;
+                string? id = GetString(item, "id");
                 if (item.TryGetProperty("expiresAt", out var expEl) && expEl.ValueKind == JsonValueKind.Number)
                 {
                     var dto = DateTimeOffset.FromUnixTimeSeconds(expEl.GetInt64());
-                    if (earliest is null || dto < earliest) earliest = dto;
+                    if (earliest is null || dto < earliest)
+                    {
+                        earliest = dto;
+                        earliestId = id;
+                    }
+                }
+                else if (earliestId is null && !string.IsNullOrEmpty(id))
+                {
+                    earliestId = id;
                 }
             }
         }
-        return new BankedResets(count, earliest);
+        return new BankedResets(count, earliest, CanConsume: true, NextCreditId: earliestId);
+    }
+
+    public static string? ResolveCodexHomeForKey(string providerKey)
+    {
+        if (string.Equals(providerKey, "codex", StringComparison.OrdinalIgnoreCase))
+            return null; // default ~/.codex
+        var profiles = DiscoverProfiles(true);
+        var exact = profiles.FirstOrDefault(p => string.Equals(p.Key, providerKey, StringComparison.OrdinalIgnoreCase));
+        if (exact is not null) return exact.CodexHome;
+        // T3 Code uses e.g. "codex:plus" while local folder is "~/.codex-acct2": fall back to first secondary profile.
+        return profiles.Skip(1).FirstOrDefault()?.CodexHome;
+    }
+
+    public static async Task<ResetConsumeResult> ConsumeBankedResetAsync(string? codexHome, string? creditId, CancellationToken ct)
+    {
+        string? exe = FindExecutable();
+        if (exe is null) return new ResetConsumeResult(false, "Codex CLI not found");
+
+        string idempotencyKey = Guid.NewGuid().ToString();
+        string consumeParams;
+        using (var ms = new MemoryStream())
+        {
+            using (var jw = new Utf8JsonWriter(ms))
+            {
+                jw.WriteStartObject();
+                jw.WriteString("idempotencyKey", idempotencyKey);
+                if (!string.IsNullOrWhiteSpace(creditId)) jw.WriteString("creditId", creditId);
+                jw.WriteEndObject();
+            }
+            consumeParams = System.Text.Encoding.UTF8.GetString(ms.ToArray());
+        }
+
+        string[] stdin =
+        {
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"bartab\",\"title\":\"Bar Tab\",\"version\":\"1.0.0\"}}}",
+            "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}",
+            $"{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"account/rateLimitResetCredit/consume\",\"params\":{consumeParams}}}",
+        };
+        Dictionary<string, string>? env = codexHome is not null
+            ? new Dictionary<string, string> { ["CODEX_HOME"] = codexHome }
+            : null;
+
+        var result = await ProcessHelper.RunInteractiveAsync(
+            exe,
+            new[] { "app-server" },
+            stdin,
+            stopWhenOutput: s => HasResponseId(s, 2) || HasInitError(s),
+            stopWhenError: null,
+            timeout: TimeSpan.FromSeconds(15),
+            extraEnv: env,
+            ct: ct).ConfigureAwait(false);
+
+        if (result.TimedOut) return new ResetConsumeResult(false, "Codex CLI timed out");
+
+        foreach (string rawLine in result.StdOut.Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (!line.StartsWith('{')) continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("method", out _)) continue;
+                if (!root.TryGetProperty("id", out var idEl) || idEl.ValueKind != JsonValueKind.Number || idEl.GetInt32() != 2)
+                    continue;
+                if (root.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.Object)
+                    return new ResetConsumeResult(false, GetString(err, "message") ?? "Reset failed");
+                if (root.TryGetProperty("result", out var res) && res.ValueKind == JsonValueKind.Object)
+                {
+                    return GetString(res, "outcome") switch
+                    {
+                        "reset" => new ResetConsumeResult(true, "Reset applied"),
+                        "alreadyRedeemed" => new ResetConsumeResult(true, "Already redeemed"),
+                        "nothingToReset" => new ResetConsumeResult(false, "Nothing to reset"),
+                        "noCredit" => new ResetConsumeResult(false, "No reset credit left"),
+                        var other => new ResetConsumeResult(false, other ?? "Unexpected response"),
+                    };
+                }
+            }
+            catch (JsonException) { }
+        }
+        return new ResetConsumeResult(false, "Reset failed");
+    }
+
+    private static bool HasResponseId(string stdout, int targetId)
+    {
+        foreach (string rawLine in stdout.Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (!line.StartsWith('{')) continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                if (!root.TryGetProperty("method", out _) &&
+                    root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number && idEl.GetInt32() == targetId)
+                    return true;
+            }
+            catch (JsonException) { }
+        }
+        return false;
+    }
+
+    private static bool HasInitError(string stdout)
+    {
+        foreach (string rawLine in stdout.Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (!line.StartsWith('{')) continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                if (!root.TryGetProperty("method", out _) &&
+                    root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number && idEl.GetInt32() == 1 &&
+                    root.TryGetProperty("error", out _))
+                    return true;
+            }
+            catch (JsonException) { }
+        }
+        return false;
     }
 
     private static string? NormalizePlan(string? raw) => raw?.Trim().ToLowerInvariant() switch

@@ -39,6 +39,7 @@ internal sealed class Controller : Win32Window, IDisposable
     private volatile Dictionary<IntPtr, Anchor> _anchors = new();
     private List<Taskbar> _taskbars = new();
     private UpdateInfo? _update;
+    private string? _confirmResetKey;
 
     private bool Paused => _locked || _displayOff;
 
@@ -100,7 +101,10 @@ internal sealed class Controller : Win32Window, IDisposable
         _settings,
         StartupEnabled(),
         _update,
-        DateTimeOffset.UtcNow);
+        DateTimeOffset.UtcNow,
+        _confirmResetKey,
+        _usage.IsConsuming,
+        KeyStore.HasKey);
 
     public void ToggleFlyoutFromStrip(IntPtr stripHwnd, IntPtr taskbarHwnd)
     {
@@ -172,6 +176,7 @@ internal sealed class Controller : Win32Window, IDisposable
 
     private void OnFlyoutClosed()
     {
+        _confirmResetKey = null;
         if (Handle != IntPtr.Zero) Native.KillTimer(Handle, (UIntPtr)TimerOpenRefresh);
         if (!_settings.BackgroundRefresh)
             _usage.CancelAllInFlight();
@@ -195,6 +200,7 @@ internal sealed class Controller : Win32Window, IDisposable
                 if (_update is not null) OpenUrl(_update.ReleaseUrl);
                 return;
             case "tab":
+                _confirmResetKey = null;
                 _flyout.CurrentTab = arg switch
                 {
                     "general" => FlyoutTab.SettingsGeneral,
@@ -203,6 +209,40 @@ internal sealed class Controller : Win32Window, IDisposable
                     _ => FlyoutTab.Usage,
                 };
                 _flyout.UpdateState(BuildFlyoutState(), _light);
+                return;
+            case "use_reset":
+                _confirmResetKey = arg;
+                if (_flyout.IsVisible) _flyout.UpdateState(BuildFlyoutState(), _light);
+                return;
+            case "cancel_reset":
+                _confirmResetKey = null;
+                if (_flyout.IsVisible) _flyout.UpdateState(BuildFlyoutState(), _light);
+                return;
+            case "confirm_reset":
+                _confirmResetKey = null;
+                if (!string.IsNullOrEmpty(arg))
+                    _ = _usage.ConsumeBankedResetAsync(arg, _settings, CancellationToken.None);
+                if (_flyout.IsVisible) _flyout.UpdateState(BuildFlyoutState(), _light);
+                return;
+            case "apikey":
+                if (!string.IsNullOrEmpty(arg))
+                {
+                    var (_, name) = UsageManager.DescribeKey(arg);
+                    _flyout.Hide();
+                    var (changed, val) = KeyPromptDialog.Show(Handle, name, KeyStore.HasKey(arg), _light);
+                    if (changed)
+                    {
+                        KeyStore.SetKey(arg, val);
+                        if (!string.IsNullOrEmpty(val) && !_settings.IsEnabled(arg))
+                        {
+                            _settings.SetEnabled(arg, true);
+                            _settings.Save();
+                        }
+                        OnUsageChanged();
+                        if (_settings.IsEnabled(arg))
+                            _ = _usage.RefreshAllAsync(_settings, force: true, allowAlerts: false);
+                    }
+                }
                 return;
             case "retry":
                 _ = _usage.RefreshAllAsync(_settings, force: true, allowAlerts: true);
@@ -323,6 +363,19 @@ internal sealed class Controller : Win32Window, IDisposable
         {
             case "banked":
                 _settings.ShowBankedResets = !_settings.ShowBankedResets;
+                break;
+            case "usebanked":
+                _settings.AllowUseBankedResets = !_settings.AllowUseBankedResets;
+                if (!_settings.AllowUseBankedResets)
+                {
+                    _settings.AutoUseBankedResetAtLimit = false;
+                    _confirmResetKey = null;
+                }
+                break;
+            case "autobanked":
+                _settings.AutoUseBankedResetAtLimit = !_settings.AutoUseBankedResetAtLimit;
+                if (_settings.AutoUseBankedResetAtLimit)
+                    _settings.AllowUseBankedResets = true;
                 break;
             case "strip":
                 _settings.ShowTaskbarStrip = !_settings.ShowTaskbarStrip;
