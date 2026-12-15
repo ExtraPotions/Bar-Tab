@@ -1,0 +1,314 @@
+using System.Text.Json;
+using BarTab;
+
+int passed = 0, failed = 0;
+
+void Test(string name, Action body)
+{
+    try
+    {
+        body();
+        passed++;
+        Console.WriteLine($"[PASS] {name}");
+    }
+    catch (Exception ex)
+    {
+        failed++;
+        Console.WriteLine($"[FAIL] {name}: {ex.Message}");
+    }
+}
+
+void Assert(bool condition, string message)
+{
+    if (!condition) throw new InvalidOperationException(message);
+}
+
+void AssertEqual<T>(T expected, T actual, string label = "")
+{
+    if (!EqualityComparer<T>.Default.Equals(expected, actual))
+        throw new InvalidOperationException($"{label} expected '{expected}', got '{actual}'".Trim());
+}
+
+var now = new DateTimeOffset(2026, 12, 15, 1, 0, 0, TimeSpan.Zero);
+
+// ---- ClaudeProvider ----
+
+Test("Claude: parses seven_day, model_scoped, plan, and cedar_ember banked resets", () =>
+{
+    string stdout = """
+        {"type":"control_response","response":{"subtype":"success","request_id":"bartab-init","response":{"account":{"apiProvider":"firstParty","subscriptionType":"Claude Ultra"}}}}
+        {"type":"control_response","response":{"subtype":"success","request_id":"bartab-usage","response":{"subscription_type":"max","rate_limits_available":true,"rate_limits":{"five_hour":null,"seven_day":{"utilization":9,"utilization_precise":8.8,"resets_at":"2026-12-21T16:00:00Z"},"model_scoped":[{"display_name":"Fable","utilization":11,"utilization_precise":10.5,"resets_at":"2026-12-21T16:00:00Z"}],"cedar_ember":{"eligible":true,"grants":[{"id":"g1","resets_left":2,"ends_at":"2026-12-28T00:00:00Z","paused":false,"usable_now":true},{"id":"g2","resets_left":1,"ends_at":"2026-12-01T00:00:00Z","paused":false,"usable_now":true},{"id":"g3","resets_left":3,"ends_at":"2026-12-29T00:00:00Z","paused":true,"usable_now":true}]}}}}}
+        """;
+    var baseSnap = new ProviderSnapshot("claude", ProviderKind.Claude, "Claude", null, "CLI", Array.Empty<QuotaWindow>(), null, null);
+    var snap = ClaudeProvider.ParseOutput(baseSnap, stdout, "", now);
+
+    Assert(snap.HasValidReading, "expected valid reading");
+    AssertEqual("Ultra", snap.Plan, "plan");
+    AssertEqual(2, snap.Windows.Count, "window count");
+    AssertEqual("Weekly", snap.Windows[0].Label);
+    AssertEqual(8.8, snap.Windows[0].UsedPercent);
+    AssertEqual("Weekly · Fable", snap.Windows[1].Label);
+    AssertEqual(10.5, snap.Windows[1].UsedPercent);
+    Assert(snap.BankedResets is not null, "expected banked resets");
+    AssertEqual(2, snap.BankedResets!.AvailableCount, "active non-paused unexpired count");
+    AssertEqual(false, snap.BankedResets.CanConsume);
+});
+
+Test("Claude: non-firstParty account reports NoSubscriptionQuotas", () =>
+{
+    string stdout = """
+        {"type":"control_response","response":{"subtype":"success","request_id":"bartab-init","response":{"account":{"apiProvider":"bedrock"}}}}
+        """;
+    var baseSnap = new ProviderSnapshot("claude", ProviderKind.Claude, "Claude", null, "CLI", Array.Empty<QuotaWindow>(), null, null);
+    var snap = ClaudeProvider.ParseOutput(baseSnap, stdout, "", now);
+
+    Assert(!snap.HasValidReading, "expected no reading");
+    AssertEqual(ProviderFailureKind.NoSubscriptionQuotas, snap.FailureKind);
+});
+
+// ---- CodexProvider ----
+
+Test("Codex: parses shortest window first, prolite plan, and consumable banked reset credits", () =>
+{
+    string stdout = """
+        {"id":2,"result":{"account":{"type":"chatgpt","planType":"plus"}}}
+        {"id":3,"result":{"rateLimits":{"limitId":"codex","planType":"prolite","primary":{"usedPercent":51,"windowDurationMins":10080,"resetsAt":1797656604},"secondary":{"usedPercent":0,"windowDurationMins":300,"resetsAt":1797314235}},"rateLimitResetCredits":{"availableCount":1,"credits":[{"id":"cred_1","status":"available","expiresAt":1798264004}]}}}
+        """;
+    var baseSnap = new ProviderSnapshot("codex", ProviderKind.Codex, "Codex", null, "CLI", Array.Empty<QuotaWindow>(), null, null);
+    var snap = CodexProvider.ParseOutput(baseSnap, stdout, "", now);
+
+    Assert(snap.HasValidReading, "expected valid reading");
+    AssertEqual("Pro", snap.Plan, "prolite normalizes to Pro");
+    AssertEqual(2, snap.Windows.Count, "window count");
+    AssertEqual("5-hour", snap.Windows[0].Label, "shortest window first");
+    AssertEqual("Weekly", snap.Windows[1].Label);
+    AssertEqual(51.0, snap.Windows[1].UsedPercent);
+    Assert(snap.BankedResets is not null, "expected banked resets");
+    AssertEqual(1, snap.BankedResets!.AvailableCount);
+    AssertEqual(true, snap.BankedResets.CanConsume);
+    AssertEqual("cred_1", snap.BankedResets.NextCreditId);
+});
+
+Test("Codex: apiKey account reports NoSubscriptionQuotas", () =>
+{
+    string stdout = """{"id":2,"result":{"account":{"type":"apiKey"}}}""";
+    var baseSnap = new ProviderSnapshot("codex", ProviderKind.Codex, "Codex", null, "CLI", Array.Empty<QuotaWindow>(), null, null);
+    var snap = CodexProvider.ParseOutput(baseSnap, stdout, "", now);
+
+    Assert(!snap.HasValidReading, "expected no reading");
+    AssertEqual(ProviderFailureKind.NoSubscriptionQuotas, snap.FailureKind);
+});
+
+// ---- AntigravityProvider ----
+
+Test("Antigravity: parses groups and hides epoch reset on unused bucket", () =>
+{
+    string json = """
+        {"status":"SUCCESS","command":{"data":{"groups":[
+          {"name":"Gemini","buckets":[
+            {"id":"gemini-5h","window":"5h","remaining_fraction":1.0,"reset_time":"1970-01-01T00:00:00Z"},
+            {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.509,"reset_time":"2026-12-19T21:55:55Z"}
+          ]},
+          {"name":"Third Party","buckets":[
+            {"id":"3p-weekly","window":"weekly","remaining_fraction":0.212,"reset_time":"2026-12-19T03:08:17Z"}
+          ]}
+        ]}}}
+        """;
+    var baseSnap = new ProviderSnapshot("antigravity", ProviderKind.Antigravity, "Antigravity", null, "CLI", Array.Empty<QuotaWindow>(), null, null);
+    var snap = AntigravityProvider.TryParseReport(baseSnap, json, now);
+
+    Assert(snap is not null && snap.HasValidReading, "expected valid Antigravity reading");
+    AssertEqual(3, snap!.Windows.Count);
+    AssertEqual("Gemini · 5-hour", snap.Windows[0].Label);
+    AssertEqual(true, snap.Windows[0].IsUnused);
+    AssertEqual(null, snap.Windows[0].ResetsAt);
+    AssertEqual("Gemini · Weekly", snap.Windows[1].Label);
+    AssertEqual(49.1, snap.Windows[1].UsedPercent);
+    AssertEqual("Claude & GPT · Weekly", snap.Windows[2].Label);
+    AssertEqual(78.8, snap.Windows[2].UsedPercent);
+});
+
+// ---- CursorProvider ----
+
+Test("Cursor: parses legacy billing cycle and merged weekly shapes", () =>
+{
+    var baseSnap = new ProviderSnapshot("cursor", ProviderKind.Cursor, "Cursor", null, "Local session", Array.Empty<QuotaWindow>(), null, null);
+
+    string usageLegacy = """{"billingCycleEnd":1797831747593,"planUsage":{"autoPercentUsed":12.5,"apiPercentUsed":44.0}}""";
+    string planLegacy = """{"isMerged":false,"planInfo":{"planName":"pro"}}""";
+    var s1 = CursorProvider.ParseResponses(baseSnap, usageLegacy, planLegacy, null, now);
+    Assert(s1.HasValidReading, "expected legacy Cursor reading");
+    AssertEqual("Pro", s1.Plan);
+    AssertEqual(2, s1.Windows.Count);
+    AssertEqual("Cursor Models", s1.Windows[0].Label);
+    AssertEqual("API Models", s1.Windows[1].Label);
+
+    string usageWeekly = """{"planUsage":{"totalPercentUsed":32.0}}""";
+    string planWeekly = """{"isMerged":true,"planInfo":{"planName":"pro_plus","includedUsagePeriod":"weekly","includedUsageResetsAt":1797831747593}}""";
+    var s2 = CursorProvider.ParseResponses(baseSnap, usageWeekly, planWeekly, null, now);
+    Assert(s2.HasValidReading, "expected weekly Cursor reading");
+    AssertEqual("Pro+", s2.Plan);
+    AssertEqual(1, s2.Windows.Count);
+    AssertEqual("Weekly", s2.Windows[0].Label);
+    AssertEqual(32.0, s2.Windows[0].UsedPercent);
+});
+
+// ---- CopilotProvider ----
+
+Test("Copilot: parses quota snapshots and skips has_quota=false / unlimited", () =>
+{
+    string json = """
+        {
+          "copilot_plan": "individual",
+          "quota_reset_date_utc": "2027-01-01T00:00:00Z",
+          "quota_snapshots": {
+            "premium_interactions": {"has_quota": false, "unlimited": false, "percent_remaining": 0.0},
+            "chat": {"has_quota": true, "unlimited": false, "percent_remaining": 91.5},
+            "completions": {"has_quota": true, "unlimited": true, "percent_remaining": 100.0}
+          }
+        }
+        """;
+    var baseSnap = new ProviderSnapshot("copilot", ProviderKind.Copilot, "GitHub Copilot", null, "gh CLI", Array.Empty<QuotaWindow>(), null, null);
+    var snap = CopilotProvider.ParseOutput(baseSnap, json, now);
+
+    Assert(snap.HasValidReading, "expected Copilot reading");
+    AssertEqual("Pro", snap.Plan);
+    AssertEqual(1, snap.Windows.Count);
+    AssertEqual("Chat", snap.Windows[0].Label);
+    AssertEqual(8.5, snap.Windows[0].UsedPercent);
+});
+
+// ---- Models & Missing-Never-Means-Zero ----
+
+Test("ProviderSnapshot: failure preserves last valid reading marked stale", () =>
+{
+    var prior = new ProviderSnapshot("claude", ProviderKind.Claude, "Claude", "Ultra", "CLI",
+        new[] { new QuotaWindow("seven_day", "Weekly", 25, now.AddDays(3)) },
+        null, now.AddMinutes(-5));
+
+    var failedSnap = prior.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
+    Assert(failedSnap.HasValidReading, "prior reading must be kept");
+    AssertEqual(true, failedSnap.IsStale);
+    AssertEqual(25.0, failedSnap.Windows[0].UsedPercent);
+    AssertEqual("Offline", failedSnap.FailureMessage);
+});
+
+Test("ProviderSnapshot: DisplayWindow honors pinned bucket and falls back to tightest", () =>
+{
+    var snap = new ProviderSnapshot("antigravity", ProviderKind.Antigravity, "Antigravity", null, "T3 Code",
+        new[]
+        {
+            new QuotaWindow("gemini_5h", "Gemini · 5-hour", 10, now.AddHours(4)),
+            new QuotaWindow("gemini_w", "Gemini · Weekly", 49, now.AddDays(4)),
+            new QuotaWindow("3p_w", "Claude & GPT · Weekly", 79, now.AddDays(4)),
+        },
+        null, now);
+
+    AssertEqual("3p_w", snap.DisplayWindow(null)?.Id, "Auto selects tightest");
+    AssertEqual("gemini_w", snap.DisplayWindow("gemini_w")?.Id, "pinned bucket honored");
+    AssertEqual("3p_w", snap.DisplayWindow("missing_id")?.Id, "missing ID falls back to tightest");
+});
+
+// ---- Formatters ----
+
+Test("Formatters: Short vs Detailed countdowns and Left vs Used labels", () =>
+{
+    var w = new QuotaWindow("w", "Weekly", 9.0, now.AddHours(2).AddMinutes(28));
+    AssertEqual("91% left", Formatters.FormatWindowPercent(w, DisplayMagnitude.Left));
+    AssertEqual("9% used", Formatters.FormatWindowPercent(w, DisplayMagnitude.Used));
+    AssertEqual("2h", Formatters.FormatCountdown(w.ResetsAt!.Value, now, CountdownStyle.Short));
+    AssertEqual("2h 28m", Formatters.FormatCountdown(w.ResetsAt!.Value, now, CountdownStyle.Detailed));
+
+    var unused = new QuotaWindow("u", "5-hour", 0, DateTimeOffset.FromUnixTimeSeconds(0), IsUnused: true);
+    AssertEqual(null, Formatters.FormatResetLine(unused, now, CountdownStyle.Detailed));
+});
+
+// ---- Settings ----
+
+Test("Settings: optional providers default off, core default on, and JSON round-trips", () =>
+{
+    var s = new Settings();
+    AssertEqual(true, s.IsEnabled("claude"));
+    AssertEqual(true, s.IsEnabled("codex"));
+    AssertEqual(false, s.IsEnabled("copilot"), "optional providers default off");
+    AssertEqual(false, s.IsEnabled("openrouter"), "API key providers default off");
+
+    s.SetEnabled("copilot", true);
+    s.SetEnabled("cursor", false);
+    s.SetSelectedBucket("antigravity", "gemini_w");
+    AssertEqual(true, s.IsEnabled("copilot"));
+    AssertEqual(false, s.IsEnabled("cursor"));
+    AssertEqual("gemini_w", s.GetSelectedBucket("ANTIGRAVITY"));
+
+    string json = JsonSerializer.Serialize(s, SettingsJson.Default.Settings);
+    var round = JsonSerializer.Deserialize(json, SettingsJson.Default.Settings);
+    Assert(round is not null, "deserialized null");
+    AssertEqual(true, round!.IsEnabled("copilot"));
+    AssertEqual(false, round.IsEnabled("cursor"));
+    AssertEqual("gemini_w", round.GetSelectedBucket("antigravity"));
+});
+
+Test("Settings: MoveProvider reorders cleanly without losing keys", () =>
+{
+    var s = new Settings();
+    var all = new[] { "claude", "codex", "cursor", "antigravity" };
+    s.MoveProvider("antigravity", -1, all);
+    Assert(s.OrderIndex("antigravity") < s.OrderIndex("cursor"), "antigravity should precede cursor");
+});
+
+// ---- ProcessHelper ----
+
+Test("ProcessHelper: ClassifyCliError maps common CLI error strings", () =>
+{
+    AssertEqual(ProviderFailureKind.NotSignedIn, ProcessHelper.ClassifyCliError("Please sign in first", out _));
+    AssertEqual(ProviderFailureKind.SessionExpired, ProcessHelper.ClassifyCliError("HTTP 401 unauthorized", out _));
+    AssertEqual(ProviderFailureKind.Offline, ProcessHelper.ClassifyCliError("ENOTFOUND api.example.com", out _));
+});
+
+// ---- Rendering smoke test ----
+
+Test("Renderers: all 4 styles x 2 layouts and all 4 flyout tabs render cleanly", () =>
+{
+    var sample = new List<ProviderSnapshot>
+    {
+        new("claude", ProviderKind.Claude, "Claude", "Ultra", "CLI",
+            new[] { new QuotaWindow("seven_day", "Weekly", 9, now.AddDays(6)) }, null, now),
+        new("codex", ProviderKind.Codex, "Codex", "Plus", "CLI",
+            new[] { new QuotaWindow("5h", "5-hour", 0, now.AddHours(4)), new QuotaWindow("weekly", "Weekly", 51, now.AddDays(4)) },
+            new BankedResets(1, now.AddDays(10), CanConsume: true), now),
+    };
+    var settings = new Settings { AllowUseBankedResets = true };
+
+    foreach (var style in Enum.GetValues<TaskbarStyle>())
+    {
+        foreach (var layout in Enum.GetValues<StripLayout>())
+        {
+            var (bmp, cells) = StripRenderer.Render(sample, style, layout, DisplayMagnitude.Left, settings, 48, false, 0);
+            using (bmp)
+            {
+                Assert(bmp.Width > 0 && bmp.Height == 48, $"invalid strip size for {style}/{layout}");
+                AssertEqual(2, cells.Count);
+            }
+        }
+    }
+
+    var configurable = new List<(string, ProviderKind, string)>
+    {
+        ("claude", ProviderKind.Claude, "Claude"),
+        ("codex", ProviderKind.Codex, "Codex"),
+    };
+    foreach (var tab in Enum.GetValues<FlyoutTab>())
+    {
+        var (bmp, hits, contentH) = FlyoutPanel.Render(
+            new FlyoutState(tab, sample, configurable, settings, false, null, now), 1f, false, 640, acrylic: true);
+        using (bmp)
+        {
+            Assert(bmp.Width > 0 && bmp.Height > 0 && contentH > 0, $"invalid flyout size for {tab}");
+            Assert(hits.Count > 0, $"expected hit targets for {tab}");
+        }
+    }
+});
+
+Console.WriteLine();
+Console.WriteLine($"Unit tests complete: {passed} passed, {failed} failed.");
+return failed > 0 ? 1 : 0;

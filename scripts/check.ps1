@@ -349,7 +349,7 @@ if (-not $SkipGit) {
     }
 }
 
-# 10. Clean Release build check
+# 10. Clean Release build and unit tests
 if (-not $NoBuild) {
     Run-Check "build" {
         $csprojPath = Join-Path $Root "BarTab.csproj"
@@ -361,6 +361,17 @@ if (-not $NoBuild) {
             return @("dotnet build failed:`n" + (($out | Out-String).Trim()))
         }
         return @()
+    }
+
+    $testProj = Join-Path $Root "tests\BarTab.Tests\BarTab.Tests.csproj"
+    if (Test-Path -LiteralPath $testProj) {
+        Run-Check "unit-tests" {
+            $out = & dotnet run --project $testProj -c Release -nologo 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                return @("unit tests failed:`n" + (($out | Out-String).Trim()))
+            }
+            return @()
+        }
     }
 }
 
