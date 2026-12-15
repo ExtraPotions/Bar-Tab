@@ -1,0 +1,118 @@
+namespace BarTab;
+
+internal enum ProviderKind
+{
+    Claude,
+    Codex,
+    Cursor,
+    Antigravity,
+    GrokBuild,
+}
+
+internal enum DisplayMagnitude
+{
+    Left,
+    Used,
+}
+
+internal enum CountdownStyle
+{
+    Short,
+    Detailed,
+}
+
+internal enum TaskbarStyle
+{
+    Bar,
+    Percentage,
+}
+
+internal enum ProviderFailureKind
+{
+    None,
+    CliNotFound,
+    NotSignedIn,
+    SessionExpired,
+    NoSubscriptionQuotas,
+    Offline,
+    Timeout,
+    IncompatibleResponse,
+    T3Unavailable,
+    Error,
+}
+
+internal sealed record QuotaWindow(
+    string Id,
+    string Label,
+    double UsedPercent,
+    DateTimeOffset? ResetsAt,
+    bool IsUnused = false)
+{
+    public double ClampedUsed => Math.Clamp(UsedPercent, 0, 100);
+    public double PercentLeft => Math.Clamp(100.0 - UsedPercent, 0, 100);
+}
+
+internal sealed record BankedResets(int AvailableCount, DateTimeOffset? NextExpiresAt);
+
+internal sealed record ProviderSnapshot(
+    string Key,
+    ProviderKind Kind,
+    string Name,
+    string? Plan,
+    string Source,
+    IReadOnlyList<QuotaWindow> Windows,
+    BankedResets? BankedResets,
+    DateTimeOffset? CheckedAt,
+    ProviderFailureKind FailureKind = ProviderFailureKind.None,
+    string? FailureMessage = null,
+    bool IsStale = false,
+    bool IsRefreshing = false)
+{
+    public bool HasValidReading => Windows.Count > 0;
+
+    // The tightest (highest-used / lowest-remaining) window, for the compact taskbar tile only.
+    // The flyout and hover tooltip always show every window separately.
+    public QuotaWindow? MostConstrainedWindow =>
+        Windows.Count == 0
+            ? null
+            : Windows.OrderByDescending(w => w.ClampedUsed).First();
+
+    public ProviderSnapshot WithFailureKeepingReading(ProviderFailureKind kind, string message)
+    {
+        if (HasValidReading)
+        {
+            return this with
+            {
+                FailureKind = kind,
+                FailureMessage = message,
+                IsStale = true,
+                IsRefreshing = false,
+            };
+        }
+        return this with
+        {
+            Windows = Array.Empty<QuotaWindow>(),
+            BankedResets = null,
+            FailureKind = kind,
+            FailureMessage = message,
+            IsStale = false,
+            IsRefreshing = false,
+        };
+    }
+}
+
+internal enum UsageAlertKind
+{
+    NearLimit,
+    Reached,
+    Reset,
+}
+
+internal sealed record UsageAlert(
+    string ProviderKey,
+    string ProviderName,
+    string WindowId,
+    string WindowLabel,
+    UsageAlertKind Kind,
+    double UsedPercent,
+    DateTimeOffset? ResetsAt);

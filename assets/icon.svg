@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <rect x="16" y="16" width="224" height="224" rx="44" fill="#1E1E22"/>
+  <rect x="17" y="17" width="222" height="222" rx="43" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="2"/>
+  <!-- Three stacked rounded-rectangle quota tracks -->
+  <rect x="48" y="64" width="160" height="28" rx="6" fill="#FFFFFF" fill-opacity="0.12"/>
+  <rect x="48" y="64" width="136" height="28" rx="6" fill="#6CCB5F"/>
+
+  <rect x="48" y="114" width="160" height="28" rx="6" fill="#FFFFFF" fill-opacity="0.12"/>
+  <rect x="48" y="114" width="84" height="28" rx="6" fill="#FCE100"/>
+
+  <rect x="48" y="164" width="160" height="28" rx="6" fill="#FFFFFF" fill-opacity="0.12"/>
+  <rect x="48" y="164" width="38" height="28" rx="6" fill="#FF99A4"/>
+</svg>

@@ -1,0 +1,228 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+
+namespace BarTab;
+
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        if (args.Length > 0 && args[0] is "--list" or "--render" or "--startup")
+        {
+            AttachParentConsole();
+            try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch { }
+            return args[0] switch
+            {
+                "--list" => List(args.Contains("--t3")),
+                "--render" => Render(args.Length > 1 ? args[1] : "preview.png"),
+                _ => Startup(args.Length > 1 ? args[1] : ""),
+            };
+        }
+
+        using var mutex = new Mutex(true, @"Local\ExtraPotions.BarTab", out bool first);
+        if (!first) return 0;
+
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log($"fatal: {e.ExceptionObject}");
+        using var app = new Controller();
+        Win32Window.RunMessageLoop();
+        return 0;
+    }
+
+    private static int List(bool forceT3)
+    {
+        var settings = Settings.Load();
+        if (forceT3) settings.UseT3CodeSource = true;
+
+        using var usage = new UsageManager();
+        usage.RefreshAllAsync(settings, force: true, allowAlerts: false).GetAwaiter().GetResult();
+        var snaps = usage.GetOrderedSnapshots(settings);
+        var now = DateTimeOffset.UtcNow;
+
+        foreach (var s in snaps)
+        {
+            string plan = string.IsNullOrWhiteSpace(s.Plan) ? "" : $" [{s.Plan}]";
+            Console.WriteLine($"{s.Name}{plan} ({s.Source}){(s.IsStale ? "  OUT OF DATE" : "")}");
+            if (!s.HasValidReading)
+            {
+                Console.WriteLine($"  {s.FailureMessage ?? "Unavailable"}");
+                continue;
+            }
+            foreach (var w in s.Windows)
+            {
+                string pct = Formatters.FormatWindowPercent(w, settings.Magnitude);
+                string? reset = Formatters.FormatResetLine(w, now, settings.Countdown);
+                Console.WriteLine($"  {w.Label,-32} {pct,-12} {reset ?? ""}");
+            }
+            if (s.BankedResets is BankedResets b)
+                Console.WriteLine($"  {Formatters.FormatBankedResets(b)}");
+        }
+        foreach (var t in TaskbarLocator.Enumerate())
+            Console.WriteLine($"taskbar {t.DeviceName}{(t.IsPrimary ? " (main)" : "")}  anchor {TaskbarLocator.Locate(t.Handle)}");
+        Console.WriteLine($"display: {settings.Magnitude}  countdown: {settings.Countdown}  style: {settings.TaskbarStyle}  strip: {(settings.ShowTaskbarStrip ? "on" : "off")}  tray: {(settings.ShowTrayIcon ? "on" : "off")}  t3: {(settings.UseT3CodeSource ? "on" : "off")}  startup: {(Controller.StartupEnabled() ? "on" : "off")}");
+        return 0;
+    }
+
+    // Exports a high-DPI preview sheet showing taskbar strips, usage flyout (dark + light),
+    // and Settings tabs (General, Providers, Alerts) for visual inspection and docs.
+    private static int Render(string path)
+    {
+        var now = new DateTimeOffset(2026, 12, 15, 1, 0, 0, TimeSpan.Zero);
+        var sample = new List<ProviderSnapshot>
+        {
+            new("claude", ProviderKind.Claude, "Claude", "Ultra", "CLI",
+                new[]
+                {
+                    new QuotaWindow("seven_day", "Weekly", 9, now.AddDays(6).AddHours(15)),
+                    new QuotaWindow("fable", "Weekly · Fable", 11, now.AddDays(6).AddHours(15)),
+                },
+                null, now.AddMinutes(-2)),
+            new("codex", ProviderKind.Codex, "Codex 1 - Pro", "Pro", "CLI",
+                new[]
+                {
+                    new QuotaWindow("weekly", "Weekly", 6, now.AddDays(6).AddHours(21)),
+                },
+                null, now.AddSeconds(-15)),
+            new("codex:plus", ProviderKind.Codex, "Codex 2 - Plus", "Plus", "CLI",
+                new[]
+                {
+                    new QuotaWindow("5h", "5-hour", 0, now.AddHours(4).AddMinutes(55)),
+                    new QuotaWindow("weekly", "Weekly", 51, now.AddDays(4).AddHours(4)),
+                },
+                new BankedResets(1, now.AddDays(11)), now.AddSeconds(-15)),
+            new("antigravity", ProviderKind.Antigravity, "Antigravity", null, "T3 Code",
+                new[]
+                {
+                    new QuotaWindow("gemini_5h", "Gemini · 5-hour", 0, now.AddHours(4).AddMinutes(50)),
+                    new QuotaWindow("gemini_w", "Gemini · Weekly", 49.1, now.AddDays(4).AddHours(20)),
+                    new QuotaWindow("3p_w", "Claude & GPT · Weekly", 78.8, now.AddDays(4).AddHours(2)),
+                },
+                null, now.AddMinutes(-3)),
+            new("cursor", ProviderKind.Cursor, "Cursor", "Pro", "Local session",
+                new[]
+                {
+                    new QuotaWindow("cursor_auto", "Cursor Models", 34, now.AddDays(5).AddHours(12)),
+                },
+                null, now.AddMinutes(-24), ProviderFailureKind.Offline, "Offline", IsStale: true),
+        };
+
+        var configurable = new List<(string, ProviderKind, string)>
+        {
+            ("claude", ProviderKind.Claude, "Claude"),
+            ("codex", ProviderKind.Codex, "Codex 1 - Pro"),
+            ("codex:plus", ProviderKind.Codex, "Codex 2 - Plus"),
+            ("antigravity", ProviderKind.Antigravity, "Antigravity"),
+            ("cursor", ProviderKind.Cursor, "Cursor"),
+            ("grokbuild", ProviderKind.GrokBuild, "Grok Build"),
+        };
+
+        var settings = new Settings
+        {
+            Magnitude = DisplayMagnitude.Left,
+            Countdown = CountdownStyle.Detailed,
+            TaskbarStyle = TaskbarStyle.Bar,
+            ShowTaskbarStrip = true,
+            ShowTrayIcon = true,
+            ShowBankedResets = true,
+            UseT3CodeSource = true,
+            BackgroundRefresh = true,
+            BackgroundIntervalMinutes = 15,
+            AlertNearLimit = true,
+            AlertThresholdUsedPercent = 80,
+            AlertReached = true,
+            AlertReset = true,
+        };
+        settings.SetEnabled("grokbuild", false);
+
+        const float scale = 1.5f;
+        var darkUsage = FlyoutPanel.Render(new FlyoutState(FlyoutTab.Usage, sample, configurable, settings, true, null, now), scale, false, 1600).Bitmap;
+        var lightUsage = FlyoutPanel.Render(new FlyoutState(FlyoutTab.Usage, sample, configurable, settings, true, null, now), scale, true, 1600).Bitmap;
+        var darkGen = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsGeneral, sample, configurable, settings, true, null, now), scale, false, 1600).Bitmap;
+        var darkProv = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsProviders, sample, configurable, settings, true, null, now), scale, false, 1600).Bitmap;
+        var darkAlerts = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsAlerts, sample, configurable, settings, true, null, now), scale, false, 1600).Bitmap;
+
+        int tbH = (int)(48 * scale);
+        var stripDarkBar = StripRenderer.Render(sample, TaskbarStyle.Bar, DisplayMagnitude.Left, tbH, false, 1).Bitmap;
+        var stripDarkPct = StripRenderer.Render(sample, TaskbarStyle.Percentage, DisplayMagnitude.Left, tbH, false, 2).Bitmap;
+        var stripLightBar = StripRenderer.Render(sample, TaskbarStyle.Bar, DisplayMagnitude.Left, tbH, true, 1).Bitmap;
+        var stripLightPct = StripRenderer.Render(sample, TaskbarStyle.Percentage, DisplayMagnitude.Left, tbH, true, 2).Bitmap;
+
+        using (darkUsage) using (lightUsage) using (darkGen) using (darkProv) using (darkAlerts)
+        using (stripDarkBar) using (stripDarkPct) using (stripLightBar) using (stripLightPct)
+        {
+            int pad = 28;
+            int colW = darkUsage.Width;
+            int stripRowH = tbH + 16;
+            int rightColH = darkGen.Height + pad + darkProv.Height + pad + darkAlerts.Height;
+            int mainH = Math.Max(Math.Max(darkUsage.Height, lightUsage.Height), rightColH);
+            int sheetW = pad * 4 + colW * 3;
+            int sheetH = pad * 3 + stripRowH * 2 + mainH;
+
+            using var sheet = new Bitmap(sheetW, sheetH, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(sheet))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.FromArgb(20, 20, 24));
+
+                // Top taskbar strip comparison bars (dark + light)
+                using (var darkTb = new SolidBrush(Color.FromArgb(30, 30, 34)))
+                    g.FillRectangle(darkTb, pad, pad, sheetW - pad * 2, tbH);
+                g.DrawImage(stripDarkBar, pad + 16, pad);
+                g.DrawImage(stripDarkPct, pad + 32 + stripDarkBar.Width + 24, pad);
+
+                using (var lightTb = new SolidBrush(Color.FromArgb(236, 236, 240)))
+                    g.FillRectangle(lightTb, pad, pad + stripRowH, sheetW - pad * 2, tbH);
+                g.DrawImage(stripLightBar, pad + 16, pad + stripRowH);
+                g.DrawImage(stripLightPct, pad + 32 + stripLightBar.Width + 24, pad + stripRowH);
+
+                int y0 = pad * 2 + stripRowH * 2;
+                g.DrawImage(darkUsage, pad, y0);
+                g.DrawImage(lightUsage, pad * 2 + colW, y0);
+                g.DrawImage(darkGen, pad * 3 + colW * 2, y0);
+                g.DrawImage(darkProv, pad * 3 + colW * 2, y0 + darkGen.Height + pad);
+                g.DrawImage(darkAlerts, pad * 3 + colW * 2, y0 + darkGen.Height + pad + darkProv.Height + pad);
+            }
+            string fullPath = Path.GetFullPath(path);
+            Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+            sheet.Save(fullPath, ImageFormat.Png);
+            Console.WriteLine($"rendered to {fullPath}");
+        }
+        return 0;
+    }
+
+    private static int Startup(string mode)
+    {
+        if (mode is "on" or "off") Controller.SetStartup(mode == "on");
+        Console.WriteLine($"start with windows: {(Controller.StartupEnabled() ? "on" : "off")}");
+        return 0;
+    }
+
+    private static readonly object LogGate = new();
+
+    // %APPDATA%\BarTab\bartab.log, restarted once it passes 256 KB. Never logs tokens or usage payloads.
+    public static void Log(string message)
+    {
+        try
+        {
+            lock (LogGate)
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BarTab");
+                string path = Path.Combine(dir, "bartab.log");
+                Directory.CreateDirectory(dir);
+                if (File.Exists(path) && new FileInfo(path).Length > 256 * 1024) File.Delete(path);
+                File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {message}{Environment.NewLine}");
+            }
+        }
+        catch (Exception) { }
+    }
+
+    private static void AttachParentConsole()
+    {
+        const int STD_OUTPUT_HANDLE = -11;
+        var h = Native.GetStdHandle(STD_OUTPUT_HANDLE);
+        if (h == IntPtr.Zero || h == new IntPtr(-1) || Native.GetFileType(h) == 0)
+            Native.AttachConsole(-1);
+    }
+}

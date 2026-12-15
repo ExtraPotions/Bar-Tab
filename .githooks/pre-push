@@ -1,0 +1,61 @@
+#!/bin/sh
+set -eu
+
+remote_name="${1:-origin}"
+expected_id="expDARE <5340947+ExtraPotions@users.noreply.github.com>"
+zero="0000000000000000000000000000000000000000"
+repo_root=$(git rev-parse --show-toplevel)
+fail=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "${local_ref:-}" ] && continue
+
+  case "$remote_ref" in
+    refs/heads/*|refs/tags/*) ;;
+    *)
+      echo "pre-push: refusing remote ref '$remote_ref' (only branches and tags are allowed)" >&2
+      fail=1
+      continue
+      ;;
+  esac
+
+  case "$local_ref" in
+    refs/heads/*|refs/tags/*|\(delete\)) ;;
+    *)
+      echo "pre-push: refusing local ref '$local_ref' (only branches and tags are allowed)" >&2
+      fail=1
+      continue
+      ;;
+  esac
+
+  [ "$local_sha" = "$zero" ] && continue
+
+  if git remote get-url "$remote_name" >/dev/null 2>&1; then
+    commits=$(git rev-list "$local_sha" --not --remotes="$remote_name" 2>/dev/null || true)
+  elif [ -n "${remote_sha:-}" ] && [ "$remote_sha" != "$zero" ]; then
+    commits=$(git rev-list "$remote_sha..$local_sha" 2>/dev/null || true)
+  else
+    commits=$(git rev-list "$local_sha" 2>/dev/null || true)
+  fi
+
+  for sha in $commits; do
+    author_id=$(git show -s --format='%an <%ae>' "$sha")
+    committer_id=$(git show -s --format='%cn <%ce>' "$sha")
+    if [ "$author_id" != "$expected_id" ] || [ "$committer_id" != "$expected_id" ]; then
+      echo "pre-push: refusing $remote_ref — commit $sha has identity '$author_id' / '$committer_id' (expected '$expected_id')" >&2
+      fail=1
+    fi
+    tmp_msg=$(mktemp)
+    git show -s --format='%B' "$sha" > "$tmp_msg"
+    win_msg=$(cygpath -w "$tmp_msg" 2>/dev/null || printf '%s' "$tmp_msg")
+    if [ -f "$repo_root/scripts/check.ps1" ]; then
+      if ! powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$repo_root/scripts/check.ps1" -CommitMsgFile "$win_msg" >/dev/null; then
+        echo "pre-push: refusing $remote_ref — commit $sha failed commit message policy" >&2
+        fail=1
+      fi
+    fi
+    rm -f "$tmp_msg"
+  done
+done
+
+exit "$fail"

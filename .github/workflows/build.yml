@@ -1,0 +1,42 @@
+name: Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      # The Native AOT linker finds the C++ toolchain through vswhere.
+      - run: echo "C:\Program Files (x86)\Microsoft Visual Studio\Installer" >> $env:GITHUB_PATH
+
+      - run: dotnet publish -c Release -o publish
+
+      # Signed build provenance: verify a download with
+      # gh attestation verify BarTab.exe --repo ExtraPotions/Bar-Tab
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: publish/BarTab.exe
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BarTab
+          path: publish/BarTab.exe
+          if-no-files-found: error

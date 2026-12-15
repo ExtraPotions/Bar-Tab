@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+msg_file="${1:-}"
+if [ -z "$msg_file" ] || [ ! -f "$msg_file" ]; then
+  echo "commit-msg: missing message file" >&2
+  exit 1
+fi
+
+repo_root=$(git rev-parse --show-toplevel)
+if [ -f "$repo_root/scripts/check.ps1" ]; then
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$repo_root/scripts/check.ps1" -CommitMsgFile "$msg_file"
+fi
