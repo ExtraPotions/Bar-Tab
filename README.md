@@ -13,9 +13,7 @@ AI usage limits and reset timers, right on the Windows 11 taskbar. Each enabled 
 
 ## Flyout and settings
 
-<img src="assets/flyout.png" width="640" alt="Bar Tab dark and light Windows 11 Acrylic flyouts">
-
-<img src="assets/settings.png" width="640" alt="Bar Tab tabbed Settings panel showing General, Providers, and Alerts">
+<img src="assets/flyout.gif" width="340" alt="Bar Tab Acrylic usage flyout, Dark and Light"> <img src="assets/settings.gif" width="340" alt="Bar Tab Settings tabs cycling General, Providers, and Alerts">
 
 ## Styles
 
