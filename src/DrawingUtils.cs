@@ -52,8 +52,22 @@ internal static class DrawingUtils
         _ => light ? Color.FromArgb(15, 123, 15) : Color.FromArgb(108, 203, 95),
     };
 
-    public static Color AccentColor(bool light) =>
-        light ? Color.FromArgb(0, 103, 192) : Color.FromArgb(96, 205, 255);
+    // Follows Windows' system accent palette (AccentLight2 in dark mode, AccentDark1 in light mode).
+    public static Color AccentColor(bool light)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent");
+            if (key?.GetValue("AccentPalette") is byte[] pal && pal.Length >= 20)
+            {
+                int slot = light ? 4 : 1; // slot 1 = AccentLight2, slot 4 = AccentDark1
+                int offset = slot * 4;
+                return Color.FromArgb(255, pal[offset], pal[offset + 1], pal[offset + 2]);
+            }
+        }
+        catch (Exception) { }
+        return light ? Color.FromArgb(0, 103, 192) : Color.FromArgb(96, 205, 255);
+    }
 
     private static readonly Lazy<string> GlyphFamily = new(() =>
         FirstInstalled("Segoe Fluent Icons", "Segoe MDL2 Assets"));

@@ -309,9 +309,6 @@ internal sealed class Controller : Win32Window, IDisposable
                     _settings.ShowTaskbarStrip = true;
                 _tray.SetVisible(_settings.ShowTrayIcon, _light);
                 break;
-            case "translucent":
-                _settings.TranslucentFlyout = !_settings.TranslucentFlyout;
-                break;
             case "startup":
                 SetStartup(!StartupEnabled());
                 OnUsageChanged();
@@ -721,6 +718,7 @@ internal sealed class Controller : Win32Window, IDisposable
                 return IntPtr.Zero;
 
             case Native.WM_SETTINGCHANGE:
+            case Native.WM_DWMCOLORIZATIONCOLORCHANGED:
                 bool light = DrawingUtils.TaskbarIsLight();
                 if (light != _light)
                 {

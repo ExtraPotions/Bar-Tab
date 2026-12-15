@@ -50,8 +50,10 @@ internal sealed class FlyoutPanel : Win32Window
     public FlyoutTab CurrentTab { get; set; } = FlyoutTab.Usage;
     public bool RecentlyClosed => Environment.TickCount64 - _lastHideTick < 220;
 
+    // WS_THICKFRAME keeps the DWM frame active so Windows 11 Transient Acrylic + native
+    // rounded corners + drop shadow render properly; WM_NCCALCSIZE/WM_NCHITTEST keep it frameless.
     public FlyoutPanel(IntPtr owner) =>
-        Create("BarTabFlyout", "BarTabFlyout", Native.WS_POPUP,
+        Create("BarTabFlyout", "BarTabFlyout", Native.WS_POPUP | Native.WS_THICKFRAME,
             Native.WS_EX_TOPMOST | Native.WS_EX_TOOLWINDOW, owner);
 
     public void Show(FlyoutState state, int anchorRightX, int edgeY, bool above, float scale, bool light, RECT bounds)
@@ -89,7 +91,7 @@ internal sealed class FlyoutPanel : Win32Window
 
     private void ApplyBackdrop()
     {
-        bool wantAcrylic = (_state?.Settings.TranslucentFlyout ?? true) && DrawingUtils.TransparencyEnabled();
+        bool wantAcrylic = DrawingUtils.TransparencyEnabled();
         _acrylicActive = DrawingUtils.ApplyDwmBackdrop(Handle, _light, wantAcrylic);
     }
 
@@ -130,7 +132,7 @@ internal sealed class FlyoutPanel : Win32Window
             int maxY = Math.Max(_bounds.Top + margin, _bounds.Bottom - bmp.Height - margin);
             int x = Math.Clamp(_anchorX - bmp.Width, _bounds.Left + margin, maxX);
             int y = Math.Clamp(_above ? _anchorY - bmp.Height : _anchorY, _bounds.Top + margin, maxY);
-            Native.SetWindowPos(Handle, new IntPtr(-1), x, y, bmp.Width, bmp.Height, Native.SWP_NOACTIVATE);
+            Native.SetWindowPos(Handle, new IntPtr(-1), x, y, bmp.Width, bmp.Height, Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED);
         }
         else
         {
@@ -144,6 +146,11 @@ internal sealed class FlyoutPanel : Win32Window
     {
         switch (msg)
         {
+            case Native.WM_NCCALCSIZE:
+                if (wParam != IntPtr.Zero) return IntPtr.Zero;
+                break;
+            case Native.WM_NCHITTEST:
+                return (IntPtr)Native.HTCLIENT;
             case Native.WM_ERASEBKGND:
                 return (IntPtr)1;
             case Native.WM_PAINT:
@@ -420,7 +427,7 @@ internal sealed class FlyoutPanel : Win32Window
         float rowH = 34 * s;
         return state.Tab switch
         {
-            FlyoutTab.SettingsGeneral => (int)MathF.Ceiling(topPad + tabBarH + 12 * rowH + 10 * s + 34 * s),
+            FlyoutTab.SettingsGeneral => (int)MathF.Ceiling(topPad + tabBarH + 11 * rowH + 10 * s + 34 * s),
             FlyoutTab.SettingsProviders => (int)MathF.Ceiling(topPad + tabBarH + Math.Max(1, state.ConfigurableProviders.Count) * (38 * s) + 12 * s),
             FlyoutTab.SettingsAlerts => (int)MathF.Ceiling(topPad + tabBarH + 6 * rowH + 12 * s),
             _ => (int)(260 * s),
@@ -676,9 +683,6 @@ internal sealed class FlyoutPanel : Win32Window
                 regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
 
             DrawToggleRow(g, pad, innerW, ref y, rowH, "System tray icon", set.ShowTrayIcon, "toggle", "tray",
-                regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
-
-            DrawToggleRow(g, pad, innerW, ref y, rowH, "Translucent flyout", set.TranslucentFlyout, "toggle", "translucent",
                 regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
 
             DrawToggleRow(g, pad, innerW, ref y, rowH, "Start with Windows", state.StartupEnabled, "toggle", "startup",
