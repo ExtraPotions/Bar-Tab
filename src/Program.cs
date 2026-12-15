@@ -61,7 +61,7 @@ internal static class Program
         }
         foreach (var t in TaskbarLocator.Enumerate())
             Console.WriteLine($"taskbar {t.DeviceName}{(t.IsPrimary ? " (main)" : "")}  anchor {TaskbarLocator.Locate(t.Handle)}");
-        Console.WriteLine($"display: {settings.Magnitude}  countdown: {settings.Countdown}  style: {settings.TaskbarStyle}  strip: {(settings.ShowTaskbarStrip ? "on" : "off")}  tray: {(settings.ShowTrayIcon ? "on" : "off")}  t3: {(settings.UseT3CodeSource ? "on" : "off")}  startup: {(Controller.StartupEnabled() ? "on" : "off")}");
+        Console.WriteLine($"display: {settings.Magnitude}  countdown: {settings.Countdown}  style: {settings.TaskbarStyle}  layout: {settings.StripLayout}  strip: {(settings.ShowTaskbarStrip ? "on" : "off")}  tray: {(settings.ShowTrayIcon ? "on" : "off")}  t3: {(settings.UseT3CodeSource ? "on" : "off")}  startup: {(Controller.StartupEnabled() ? "on" : "off")}");
         return 0;
     }
 
@@ -144,27 +144,31 @@ internal static class Program
         var darkAlerts = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsAlerts, sample, configurable, settings, true, null, now), scale, false, 1600, acrylic: true).Bitmap;
 
         int tbH = (int)(48 * scale);
-        var stripDarkBar = StripRenderer.Render(sample, TaskbarStyle.Bar, DisplayMagnitude.Left, tbH, false, 1).Bitmap;
-        var stripDarkPct = StripRenderer.Render(sample, TaskbarStyle.Percentage, DisplayMagnitude.Left, tbH, false, 2).Bitmap;
-        var stripLightBar = StripRenderer.Render(sample, TaskbarStyle.Bar, DisplayMagnitude.Left, tbH, true, 1).Bitmap;
-        var stripLightPct = StripRenderer.Render(sample, TaskbarStyle.Percentage, DisplayMagnitude.Left, tbH, true, 2).Bitmap;
+        var styles = Enum.GetValues<TaskbarStyle>();
+        var layouts = Enum.GetValues<StripLayout>();
+        var darkSideStrips = styles.Select(st => StripRenderer.Render(sample, st, StripLayout.SideBySide, DisplayMagnitude.Left, tbH, false, 1).Bitmap).ToArray();
+        var darkStackStrips = styles.Select(st => StripRenderer.Render(sample, st, StripLayout.Stacked, DisplayMagnitude.Left, tbH, false, 1).Bitmap).ToArray();
+        var lightSideStrips = styles.Select(st => StripRenderer.Render(sample, st, StripLayout.SideBySide, DisplayMagnitude.Left, tbH, true, 1).Bitmap).ToArray();
+        var lightStackStrips = styles.Select(st => StripRenderer.Render(sample, st, StripLayout.Stacked, DisplayMagnitude.Left, tbH, true, 1).Bitmap).ToArray();
 
-        using (darkUsage) using (lightUsage) using (darkGen) using (darkProv) using (darkAlerts)
-        using (stripDarkBar) using (stripDarkPct) using (stripLightBar) using (stripLightPct)
+        try
         {
             int pad = 28;
             int colW = darkUsage.Width;
-            int stripRowH = tbH + 16;
+            int stripRowH = tbH + 12;
             int rightColH = darkGen.Height + pad + darkProv.Height + pad + darkAlerts.Height;
             int mainH = Math.Max(Math.Max(darkUsage.Height, lightUsage.Height), rightColH);
-            int sheetW = pad * 4 + colW * 3;
-            int sheetH = pad * 3 + stripRowH * 2 + mainH;
+            int stripGap = 24;
+            int neededStripW = Math.Max(
+                darkSideStrips.Sum(b => b.Width) + stripGap * (darkSideStrips.Length - 1) + 32,
+                darkStackStrips.Sum(b => b.Width) + stripGap * (darkStackStrips.Length - 1) + 32);
+            int sheetW = Math.Max(pad * 4 + colW * 3, pad * 2 + neededStripW);
+            int sheetH = pad * 3 + stripRowH * 4 + mainH;
 
             using var sheet = new Bitmap(sheetW, sheetH, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(sheet))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                // Subtle neutral studio backdrop with soft tonal light behind the translucent Acrylic panels
                 using (var bgBrush = new LinearGradientBrush(
                     new Rectangle(0, 0, sheetW, sheetH),
                     Color.FromArgb(20, 24, 30),
@@ -182,22 +186,29 @@ internal static class Program
                     g.FillRectangle(band1, 0, 0, sheetW, sheetH);
                 }
 
-                // Top taskbar strip comparison bars (dark + light)
-                using (var darkTb = new SolidBrush(Color.FromArgb(220, 30, 30, 34)))
-                    g.FillRectangle(darkTb, pad, pad, sheetW - pad * 2, tbH);
-                g.DrawImage(stripDarkBar, pad + 16, pad);
-                g.DrawImage(stripDarkPct, pad + 32 + stripDarkBar.Width + 24, pad);
+                void DrawStripRow(Bitmap[] strips, int rowIndex, bool light)
+                {
+                    int ry = pad + rowIndex * stripRowH;
+                    using var tbBrush = new SolidBrush(light ? Color.FromArgb(232, 236, 238, 242) : Color.FromArgb(220, 30, 30, 34));
+                    g.FillRectangle(tbBrush, pad, ry, sheetW - pad * 2, tbH);
+                    int sx = pad + 16;
+                    foreach (var st in strips)
+                    {
+                        g.DrawImage(st, sx, ry);
+                        sx += st.Width + stripGap;
+                    }
+                }
 
-                using (var lightTb = new SolidBrush(Color.FromArgb(232, 236, 238, 242)))
-                    g.FillRectangle(lightTb, pad, pad + stripRowH, sheetW - pad * 2, tbH);
-                g.DrawImage(stripLightBar, pad + 16, pad + stripRowH);
-                g.DrawImage(stripLightPct, pad + 32 + stripLightBar.Width + 24, pad + stripRowH);
+                // All 4 styles (Ring, Number, Percentage, Bar) x 2 layouts (Side by side, Stacked), dark & light
+                DrawStripRow(darkSideStrips, 0, false);
+                DrawStripRow(darkStackStrips, 1, false);
+                DrawStripRow(lightSideStrips, 2, true);
+                DrawStripRow(lightStackStrips, 3, true);
 
                 void DrawAcrylicPanel(Bitmap panel, int px, int py, bool light)
                 {
                     var rect = new RectangleF(px, py, panel.Width, panel.Height);
                     float r = 8f * scale;
-                    // Simulated Windows 11 Transient Acrylic tint layer behind transparent pixels
                     Color frost = light ? Color.FromArgb(198, 244, 246, 250) : Color.FromArgb(182, 28, 30, 34);
                     Color border = light ? Color.FromArgb(46, 0, 0, 0) : Color.FromArgb(56, 255, 255, 255);
                     DrawingUtils.FillRoundRect(g, rect, r, frost);
@@ -205,17 +216,26 @@ internal static class Program
                     DrawingUtils.DrawRoundRect(g, new RectangleF(px + 0.5f, py + 0.5f, panel.Width - 1f, panel.Height - 1f), r, border, 1f);
                 }
 
-                int y0 = pad * 2 + stripRowH * 2;
-                DrawAcrylicPanel(darkUsage, pad, y0, false);
-                DrawAcrylicPanel(lightUsage, pad * 2 + colW, y0, true);
-                DrawAcrylicPanel(darkGen, pad * 3 + colW * 2, y0, false);
-                DrawAcrylicPanel(darkProv, pad * 3 + colW * 2, y0 + darkGen.Height + pad, false);
-                DrawAcrylicPanel(darkAlerts, pad * 3 + colW * 2, y0 + darkGen.Height + pad + darkProv.Height + pad, false);
+                int y0 = pad * 2 + stripRowH * 4;
+                int xOff = (sheetW - (colW * 3 + pad * 2)) / 2;
+                DrawAcrylicPanel(darkUsage, xOff, y0, false);
+                DrawAcrylicPanel(lightUsage, xOff + colW + pad, y0, true);
+                DrawAcrylicPanel(darkGen, xOff + (colW + pad) * 2, y0, false);
+                DrawAcrylicPanel(darkProv, xOff + (colW + pad) * 2, y0 + darkGen.Height + pad, false);
+                DrawAcrylicPanel(darkAlerts, xOff + (colW + pad) * 2, y0 + darkGen.Height + pad + darkProv.Height + pad, false);
             }
             string fullPath = Path.GetFullPath(path);
             Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
             sheet.Save(fullPath, ImageFormat.Png);
             Console.WriteLine($"rendered to {fullPath}");
+        }
+        finally
+        {
+            darkUsage.Dispose(); lightUsage.Dispose(); darkGen.Dispose(); darkProv.Dispose(); darkAlerts.Dispose();
+            foreach (var b in darkSideStrips) b.Dispose();
+            foreach (var b in darkStackStrips) b.Dispose();
+            foreach (var b in lightSideStrips) b.Dispose();
+            foreach (var b in lightStackStrips) b.Dispose();
         }
         return 0;
     }

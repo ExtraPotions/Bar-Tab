@@ -420,7 +420,7 @@ internal sealed class FlyoutPanel : Win32Window
         float rowH = 34 * s;
         return state.Tab switch
         {
-            FlyoutTab.SettingsGeneral => (int)MathF.Ceiling(topPad + tabBarH + 11 * rowH + 10 * s + 34 * s),
+            FlyoutTab.SettingsGeneral => (int)MathF.Ceiling(topPad + tabBarH + 12 * rowH + 10 * s + 34 * s),
             FlyoutTab.SettingsProviders => (int)MathF.Ceiling(topPad + tabBarH + Math.Max(1, state.ConfigurableProviders.Count) * (38 * s) + 12 * s),
             FlyoutTab.SettingsAlerts => (int)MathF.Ceiling(topPad + tabBarH + 6 * rowH + 12 * s),
             _ => (int)(260 * s),
@@ -654,8 +654,22 @@ internal sealed class FlyoutPanel : Win32Window
             DrawToggleRow(g, pad, innerW, ref y, rowH, "Banked resets", set.ShowBankedResets, "toggle", "banked",
                 regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
 
-            DrawSegmentedRow(g, pad, innerW, ref y, rowH, "Taskbar style",
-                new[] { ("Bar", "style:bar", set.TaskbarStyle == TaskbarStyle.Bar), ("Percent", "style:pct", set.TaskbarStyle == TaskbarStyle.Percentage) },
+            DrawSegmentedRow(g, pad, innerW, ref y, rowH, "Style",
+                new[]
+                {
+                    ("Ring", "style:ring", set.TaskbarStyle == TaskbarStyle.Ring),
+                    ("Num", "style:num", set.TaskbarStyle == TaskbarStyle.Number),
+                    ("%", "style:pct", set.TaskbarStyle == TaskbarStyle.Percentage),
+                    ("Bar", "style:bar", set.TaskbarStyle == TaskbarStyle.Bar),
+                },
+                regular12, semibold11, fgBrush, mutedBrush, cardBg, border, hoverFill, bodyClip, hoverKey, hits, s);
+
+            DrawSegmentedRow(g, pad, innerW, ref y, rowH, "Layout",
+                new[]
+                {
+                    ("Side by side", "layout:side", set.StripLayout == StripLayout.SideBySide),
+                    ("Stacked", "layout:stacked", set.StripLayout == StripLayout.Stacked),
+                },
                 regular12, semibold11, fgBrush, mutedBrush, cardBg, border, hoverFill, bodyClip, hoverKey, hits, s);
 
             DrawToggleRow(g, pad, innerW, ref y, rowH, "Taskbar strip", set.ShowTaskbarStrip, "toggle", "strip",
@@ -798,7 +812,7 @@ internal sealed class FlyoutPanel : Win32Window
         };
 
         int segH = (int)MathF.Round(24f * s);
-        int optW = (int)MathF.Round((options.Length <= 2 ? 64f : (options.Length == 3 ? 46f : 38f)) * s);
+        int optW = (int)MathF.Round((options.Length <= 2 ? 78f : (options.Length == 3 ? 48f : 44f)) * s);
         int totalW = optW * options.Length;
         int startX = pad + innerW - totalW;
         int sy = (int)MathF.Round(y + (rowH - segH) / 2f);

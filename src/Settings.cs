@@ -13,6 +13,7 @@ internal sealed class Settings
     public DisplayMagnitude Magnitude { get; set; } = DisplayMagnitude.Left;
     public CountdownStyle Countdown { get; set; } = CountdownStyle.Detailed;
     public TaskbarStyle TaskbarStyle { get; set; } = TaskbarStyle.Bar;
+    public StripLayout StripLayout { get; set; } = StripLayout.SideBySide;
     public string Monitor { get; set; } = PrimaryMonitor;
     public bool ShowTaskbarStrip { get; set; } = true;
     public bool ShowTrayIcon { get; set; } = false;

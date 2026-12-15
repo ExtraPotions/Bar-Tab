@@ -10,9 +10,54 @@ internal sealed record StripCell(Rectangle Bounds, ProviderSnapshot? Provider);
 
 internal static class StripRenderer
 {
+    private sealed class Ctx : IDisposable
+    {
+        public required Graphics G;
+        public required float S;
+        public required bool Light;
+        public required DisplayMagnitude Magnitude;
+        public required Color Fg, Track, MutedFg;
+        public required StringFormat Center, Left;
+        private readonly Dictionary<float, Font> _fonts = new();
+
+        public Font TextFont(float px)
+        {
+            if (!_fonts.TryGetValue(px, out var f))
+                _fonts[px] = f = new Font(DrawingUtils.SemiboldFamilyName, px, GraphicsUnit.Pixel);
+            return f;
+        }
+
+        public float TextWidth(string text, float px) =>
+            G.MeasureString(text, TextFont(px), PointF.Empty, Left).Width;
+
+        public float IconUnitWidth(float iconSize, int badge) =>
+            iconSize + (badge > 0 ? TextWidth(badge.ToString(), iconSize * 0.62f) + 1.5f * S : 0f);
+
+        public void DrawIconUnit(ProviderKind kind, float x, float centerY, float size, int badge, bool muted)
+        {
+            ProviderIcons.Draw(G, new RectangleF(x, centerY - size / 2f, size, size), kind, Light, muted);
+            if (badge > 0)
+            {
+                float bpx = size * 0.62f;
+                Color bcol = muted ? MutedFg : Fg;
+                using var brush = new SolidBrush(bcol);
+                G.DrawString(badge.ToString(), TextFont(bpx), brush,
+                    new RectangleF(x + size + 1f * S, centerY + size * 0.5f - bpx, size, bpx * 1.25f), Left);
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (var f in _fonts.Values) f.Dispose();
+            Center.Dispose();
+            Left.Dispose();
+        }
+    }
+
     public static (Bitmap Bitmap, List<StripCell> Cells) Render(
         IReadOnlyList<ProviderSnapshot> providers,
         TaskbarStyle style,
+        StripLayout layout,
         DisplayMagnitude magnitude,
         int height,
         bool light,
@@ -20,108 +65,249 @@ internal static class StripRenderer
         int activeIndex = -1)
     {
         float s = MathF.Max(1f, height / 48f);
-        int cellPadV = (int)MathF.Round(4f * s);
-        int cellH = Math.Max(20, height - cellPadV * 2);
-        int gap = (int)MathF.Round(2f * s);
-        int outerPad = (int)MathF.Round(4f * s);
+        using var probe = new Bitmap(1, 1);
+        using var pg = Graphics.FromImage(probe);
+        pg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        Color fg = light ? Color.FromArgb(26, 26, 26) : Color.White;
+        using var measure = NewCtx(pg, s, light, magnitude, fg);
 
-        if (providers.Count == 0)
+        var badges = ComputeDuplicateIndices(providers);
+        var cells = providers.Count == 0
+            ? new List<StripCell> { new(new Rectangle(0, 0, (int)MathF.Round(34f * s), height), null) }
+            : layout == StripLayout.Stacked
+                ? StackedCells(measure, providers, badges, style, height)
+                : SideCells(measure, providers, badges, style, height);
+
+        int width = Math.Max(1, cells.Max(c => c.Bounds.Right));
+        var bmp = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
+        using var g = Graphics.FromImage(bmp);
+        // Alpha 1 keeps the full strip hit-testable without being visible.
+        g.Clear(Color.FromArgb(1, 0, 0, 0));
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        using var ctx = NewCtx(g, s, light, magnitude, fg);
+
+        for (int i = 0; i < cells.Count; i++)
         {
-            int tileW = (int)MathF.Round(34f * s);
-            int totalW = outerPad * 2 + tileW;
-            var bmp = new Bitmap(totalW, height, PixelFormat.Format32bppPArgb);
-            var cellRect = new Rectangle(outerPad, cellPadV, tileW, cellH);
-            using var g = CreateGraphics(bmp);
-            DrawTileBackplate(g, cellRect, hoverIndex == 0, activeIndex == 0, light, s);
-            float markSz = 20f * s;
-            DrawingUtils.DrawAppMark(g, new RectangleF(
-                cellRect.X + (cellRect.Width - markSz) / 2f,
-                cellRect.Y + (cellRect.Height - markSz) / 2f,
-                markSz, markSz), light, muted: true);
-            return (bmp, new List<StripCell> { new(cellRect, null) });
+            var cell = cells[i];
+            if (i == activeIndex || i == hoverIndex)
+            {
+                Color tint = i == activeIndex
+                    ? (light ? Color.FromArgb(34, 0, 0, 0) : Color.FromArgb(42, 255, 255, 255))
+                    : (light ? Color.FromArgb(18, 0, 0, 0) : Color.FromArgb(22, 255, 255, 255));
+                float inset = layout == StripLayout.Stacked && cell.Provider is not null ? 1f * s : 4f * s;
+                var back = new RectangleF(cell.Bounds.X + 2f * s, cell.Bounds.Y + inset, cell.Bounds.Width - 4f * s, cell.Bounds.Height - inset * 2f);
+                DrawingUtils.FillRoundRect(g, back, 4f * s, tint);
+            }
+
+            if (cell.Provider is null)
+            {
+                float markSz = 18f * s;
+                DrawingUtils.DrawAppMark(g, new RectangleF(
+                    cell.Bounds.X + (cell.Bounds.Width - markSz) / 2f,
+                    (height - markSz) / 2f,
+                    markSz, markSz), light, muted: true);
+                continue;
+            }
+
+            if (layout == StripLayout.Stacked) DrawStacked(ctx, cell, badges[i], style);
+            else DrawSide(ctx, cell, badges[i], style);
         }
 
-        // Duplicate-kind numbering (e.g. multiple Codex accounts get C1, C2).
-        var dupIndex = ComputeDuplicateIndices(providers);
-        int perTileW = (int)MathF.Round((style == TaskbarStyle.Bar ? 34f : 38f) * s);
-        int width = outerPad * 2 + providers.Count * perTileW + Math.Max(0, providers.Count - 1) * gap;
+        return (bmp, cells);
+    }
 
-        var resultBmp = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
-        var cells = new List<StripCell>(providers.Count);
-        using (var g = CreateGraphics(resultBmp))
+    private static Ctx NewCtx(Graphics g, float s, bool light, DisplayMagnitude mag, Color fg) => new()
+    {
+        G = g,
+        S = s,
+        Light = light,
+        Magnitude = mag,
+        Fg = fg,
+        Track = Color.FromArgb(light ? 46 : 66, fg),
+        MutedFg = Color.FromArgb(light ? 120 : 140, fg),
+        Center = new StringFormat(StringFormat.GenericTypographic)
         {
-            using var pctFont = new Font(DrawingUtils.SemiboldFamilyName, 10.5f * s, GraphicsUnit.Pixel);
-            using var center = new StringFormat(StringFormat.GenericTypographic)
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip,
+        },
+        Left = new StringFormat(StringFormat.GenericTypographic)
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip | StringFormatFlags.MeasureTrailingSpaces,
+        },
+    };
+
+    private static (double? FillPct, Color Color, string Label, bool Muted) ReadingVisual(Ctx c, ProviderSnapshot p, TaskbarStyle style)
+    {
+        var tight = p.MostConstrainedWindow;
+        bool muted = !p.HasValidReading || p.IsStale;
+        if (tight is null)
+            return (null, c.MutedFg, "\u2014", true);
+
+        double val = c.Magnitude == DisplayMagnitude.Left ? tight.PercentLeft : tight.ClampedUsed;
+        int rounded = (int)Math.Round(Math.Clamp(val, 0, 100));
+        string label = style == TaskbarStyle.Number ? $"{rounded}" : $"{rounded}%";
+        Color col = DrawingUtils.RemainingLevelColor(tight.PercentLeft, c.Light);
+        if (p.IsStale) col = Color.FromArgb(155, col);
+        return (val, col, label, muted);
+    }
+
+    // ---- Side by side: one taskbar-button-sized tile per provider ----
+
+    private static float RingExtra(Ctx c, int badge) =>
+        badge > 0 ? 2.5f * c.S + c.TextWidth(badge.ToString(), 9f * c.S) : 0f;
+
+    private static List<StripCell> SideCells(Ctx c, IReadOnlyList<ProviderSnapshot> providers, int[] badges, TaskbarStyle style, int height)
+    {
+        float s = c.S, pad = 9f * s, gap = 5f * s;
+        var cells = new List<StripCell>(providers.Count);
+        float x = 0;
+        for (int i = 0; i < providers.Count; i++)
+        {
+            float iconW = c.IconUnitWidth(16f * s, badges[i]);
+            var vis = ReadingVisual(c, providers[i], style);
+            float w = style switch
             {
-                Alignment = StringAlignment.Center,
-                LineAlignment = StringAlignment.Center,
-                FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip,
+                TaskbarStyle.Ring => MathF.Max(40f * s, 24f * s + RingExtra(c, badges[i]) + 14f * s),
+                TaskbarStyle.Bar => MathF.Max(40f * s, iconW + 16f * s),
+                _ => MathF.Max(40f * s, pad + iconW + gap + c.TextWidth(vis.Label, 13f * s) + pad),
             };
+            int left = (int)MathF.Round(x);
+            cells.Add(new StripCell(new Rectangle(left, 0, (int)MathF.Round(x + w) - left, height), providers[i]));
+            x += w;
+        }
+        return cells;
+    }
 
-            Color trackColor = light ? Color.FromArgb(34, 0, 0, 0) : Color.FromArgb(44, 255, 255, 255);
-            Color mutedText = light ? Color.FromArgb(120, 26, 26, 26) : Color.FromArgb(140, 255, 255, 255);
+    private static void DrawSide(Ctx c, StripCell cell, int badge, TaskbarStyle style)
+    {
+        float s = c.S, mid = cell.Bounds.Height / 2f, tileMid = cell.Bounds.X + cell.Bounds.Width / 2f;
+        var p = cell.Provider!;
+        var (fillPct, level, label, muted) = ReadingVisual(c, p, style);
 
-            int x = outerPad;
-            for (int i = 0; i < providers.Count; i++)
+        switch (style)
+        {
+            case TaskbarStyle.Ring:
             {
-                var p = providers[i];
-                var rect = new Rectangle(x, cellPadV, perTileW, cellH);
-                cells.Add(new StripCell(rect, p));
-
-                DrawTileBackplate(g, rect, i == hoverIndex, i == activeIndex, light, s);
-
-                var tight = p.MostConstrainedWindow;
-                bool muted = !p.HasValidReading || p.IsStale;
-
-                float badgeSz = 18f * s;
-                float iconW = dupIndex[i] > 0 ? 23f * s : badgeSz;
-                float badgeX = rect.X + (rect.Width - iconW) / 2f;
-                float badgeY = rect.Y + 4f * s;
-                DrawingUtils.DrawProviderIcon(g, new RectangleF(badgeX, badgeY, iconW, badgeSz),
-                    p.Kind, dupIndex[i], light, muted, s);
-
-                if (style == TaskbarStyle.Bar)
-                {
-                    float barW = 24f * s;
-                    float barH = 5f * s;
-                    float barX = rect.X + (rect.Width - barW) / 2f;
-                    float barY = rect.Bottom - barH - 5f * s;
-                    float barR = 2f * s;
-                    var trackRect = new RectangleF(barX, barY, barW, barH);
-                    DrawingUtils.FillRoundRect(g, trackRect, barR, trackColor);
-
-                    if (tight is not null)
-                    {
-                        double pctVal = magnitude == DisplayMagnitude.Left ? tight.PercentLeft : tight.ClampedUsed;
-                        float ratio = (float)Math.Clamp(pctVal / 100.0, 0.0, 1.0);
-                        float fillW = MathF.Max(ratio > 0.005f ? 3f * s : 0f, barW * ratio);
-                        if (fillW > 0.5f)
-                        {
-                            Color fill = p.IsStale
-                                ? Color.FromArgb(150, DrawingUtils.RemainingLevelColor(tight.PercentLeft, light))
-                                : DrawingUtils.RemainingLevelColor(tight.PercentLeft, light);
-                            DrawingUtils.FillRoundRect(g, new RectangleF(barX, barY, fillW, barH), barR, fill);
-                        }
-                    }
-                }
-                else
-                {
-                    string text = tight is not null ? Formatters.FormatShortPercent(tight, magnitude) : "--";
-                    Color fg = tight is null
-                        ? mutedText
-                        : (p.IsStale
-                            ? Color.FromArgb(165, DrawingUtils.RemainingLevelColor(tight.PercentLeft, light))
-                            : DrawingUtils.RemainingLevelColor(tight.PercentLeft, light));
-                    using var brush = new SolidBrush(fg);
-                    var textRect = new RectangleF(rect.X, rect.Bottom - 15f * s, rect.Width, 13f * s);
-                    g.DrawString(text, pctFont, brush, textRect, center);
-                }
-
-                x += perTileW + gap;
+                float r = 11.5f * s, cx = tileMid - RingExtra(c, badge) / 2f;
+                DrawRing(c, cx, mid, r, 2.4f * s, fillPct, level);
+                float innerSz = 12f * s;
+                ProviderIcons.Draw(c.G, new RectangleF(cx - innerSz / 2f, mid - innerSz / 2f, innerSz, innerSz), p.Kind, c.Light, muted);
+                if (badge > 0) DrawBadgeAt(c, badge, cx + r + 2f * s, mid + r, muted);
+                break;
+            }
+            case TaskbarStyle.Bar:
+            {
+                float iw = c.IconUnitWidth(16f * s, badge);
+                c.DrawIconUnit(p.Kind, tileMid - iw / 2f, mid - 3.5f * s, 16f * s, badge, muted);
+                DrawBar(c, tileMid - 11f * s, mid + 8.5f * s, 22f * s, 4f * s, fillPct, level);
+                break;
+            }
+            default:
+            {
+                float gx = cell.Bounds.X + 9f * s;
+                c.DrawIconUnit(p.Kind, gx, mid, 16f * s, badge, muted);
+                float tx = gx + c.IconUnitWidth(16f * s, badge) + 5f * s;
+                using var brush = new SolidBrush(level);
+                c.G.DrawString(label, c.TextFont(13f * s), brush,
+                    new RectangleF(tx, mid - cell.Bounds.Height / 2f + s, cell.Bounds.Right - tx, cell.Bounds.Height), c.Left);
+                break;
             }
         }
+    }
 
-        return (resultBmp, cells);
+    // ---- Stacked: two smaller rows per column ----
+
+    private static float RowContentWidth(Ctx c, ProviderSnapshot p, int badge, TaskbarStyle style)
+    {
+        float s = c.S;
+        float iconW = c.IconUnitWidth(12f * s, badge) + 4f * s;
+        var vis = ReadingVisual(c, p, style);
+        return iconW + style switch
+        {
+            TaskbarStyle.Ring => 12f * s,
+            TaskbarStyle.Bar => 15f * s,
+            _ => c.TextWidth(vis.Label, 11f * s),
+        };
+    }
+
+    private static List<StripCell> StackedCells(Ctx c, IReadOnlyList<ProviderSnapshot> providers, int[] badges, TaskbarStyle style, int height)
+    {
+        float s = c.S, pad = 6f * s, rowH = 20f * s;
+        float[] centers = { height * 0.29f, height * 0.71f };
+        var cells = new List<StripCell>(providers.Count);
+        float x = 0;
+        for (int i = 0; i < providers.Count; i += 2)
+        {
+            int count = Math.Min(2, providers.Count - i);
+            float w = pad * 2 + Enumerable.Range(i, count).Max(k => RowContentWidth(c, providers[k], badges[k], style));
+            int left = (int)MathF.Round(x), right = (int)MathF.Round(x + w);
+            for (int k = 0; k < count; k++)
+            {
+                float cy = count == 1 ? height / 2f : centers[k];
+                cells.Add(new StripCell(Rectangle.Round(new RectangleF(left, cy - rowH / 2f, right - left, rowH)), providers[i + k]));
+            }
+            x += w;
+        }
+        return cells;
+    }
+
+    private static void DrawStacked(Ctx c, StripCell cell, int badge, TaskbarStyle style)
+    {
+        float s = c.S, cy = cell.Bounds.Y + cell.Bounds.Height / 2f, x = cell.Bounds.X + 6f * s;
+        var p = cell.Provider!;
+        var (fillPct, level, label, muted) = ReadingVisual(c, p, style);
+
+        c.DrawIconUnit(p.Kind, x, cy, 12f * s, badge, muted);
+        x += c.IconUnitWidth(12f * s, badge) + 4f * s;
+
+        switch (style)
+        {
+            case TaskbarStyle.Ring:
+                DrawRing(c, x + 6f * s, cy, 5.5f * s, 2f * s, fillPct, level);
+                break;
+            case TaskbarStyle.Bar:
+                DrawBar(c, x, cy - 1.75f * s, 15f * s, 3.5f * s, fillPct, level);
+                break;
+            default:
+                using (var brush = new SolidBrush(level))
+                    c.G.DrawString(label, c.TextFont(11f * s), brush,
+                        new RectangleF(x, cy - 10f * s + 0.5f * s, cell.Bounds.Right - x, 20f * s), c.Left);
+                break;
+        }
+    }
+
+    // ---- Shared marks ----
+
+    private static void DrawRing(Ctx c, float cx, float cy, float r, float stroke, double? pct, Color level)
+    {
+        var ring = new RectangleF(cx - r, cy - r, r * 2f, r * 2f);
+        using var trackPen = new Pen(c.Track, stroke);
+        c.G.DrawEllipse(trackPen, ring);
+        if (pct is not double v || v <= 0.5) return;
+        float sweep = (float)(360.0 * Math.Clamp(v, 0, 100) / 100.0);
+        using var levelPen = new Pen(level, stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        c.G.DrawArc(levelPen, ring, -90f, sweep);
+    }
+
+    private static void DrawBar(Ctx c, float x, float y, float w, float h, double? pct, Color level)
+    {
+        float radius = 1.4f * c.S;
+        DrawingUtils.FillRoundRect(c.G, new RectangleF(x, y, w, h), radius, c.Track);
+        if (pct is not double v || v <= 0.5) return;
+        float fillW = MathF.Max(h, (float)(w * Math.Clamp(v, 0, 100) / 100.0));
+        DrawingUtils.FillRoundRect(c.G, new RectangleF(x, y, fillW, h), radius, level);
+    }
+
+    private static void DrawBadgeAt(Ctx c, int badge, float x, float baselineY, bool muted)
+    {
+        float px = 9f * c.S;
+        using var brush = new SolidBrush(muted ? c.MutedFg : c.Fg);
+        c.G.DrawString(badge.ToString(), c.TextFont(px), brush, new RectangleF(x, baselineY - px, px * 2f, px * 1.3f), c.Left);
     }
 
     private static int[] ComputeDuplicateIndices(IReadOnlyList<ProviderSnapshot> providers)
@@ -133,27 +319,5 @@ internal static class StripRenderer
             foreach (var (_, i) in group) result[i] = n++;
         }
         return result;
-    }
-
-    private static Graphics CreateGraphics(Bitmap bmp)
-    {
-        var g = Graphics.FromImage(bmp);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        g.Clear(Color.Transparent);
-        return g;
-    }
-
-    private static void DrawTileBackplate(Graphics g, Rectangle rect, bool hovered, bool active, bool light, float s)
-    {
-        if (!hovered && !active) return;
-        Color fill = active
-            ? (light ? Color.FromArgb(28, 0, 0, 0) : Color.FromArgb(34, 255, 255, 255))
-            : (light ? Color.FromArgb(16, 0, 0, 0) : Color.FromArgb(20, 255, 255, 255));
-        Color border = light ? Color.FromArgb(22, 0, 0, 0) : Color.FromArgb(28, 255, 255, 255);
-        float r = 4f * s;
-        DrawingUtils.FillRoundRect(g, rect, r, fill);
-        DrawingUtils.DrawRoundRect(g, new RectangleF(rect.X + 0.5f, rect.Y + 0.5f, rect.Width - 1f, rect.Height - 1f), r, border, 1f);
     }
 }

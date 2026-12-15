@@ -23,8 +23,16 @@ internal enum CountdownStyle
 
 internal enum TaskbarStyle
 {
-    Bar,
+    Ring,
+    Number,
     Percentage,
+    Bar,
+}
+
+internal enum StripLayout
+{
+    SideBySide,
+    Stacked,
 }
 
 internal enum ProviderFailureKind

@@ -8,7 +8,7 @@ namespace BarTab;
 internal sealed class Controller : Win32Window, IDisposable
 {
     private const int CmdOpen = 1, CmdRefresh = 2, CmdSettings = 3, CmdStartup = 4, CmdTray = 5, CmdStrip = 6, CmdExit = 7;
-    private const int CmdStyleFirst = 10, CmdMonitorAll = 20, CmdMonitorFirst = 21;
+    private const int CmdStyleFirst = 10, CmdMonitorAll = 20, CmdMonitorFirst = 21, CmdLayoutFirst = 40;
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValue = "BarTab";
 
@@ -250,7 +250,18 @@ internal sealed class Controller : Win32Window, IDisposable
                 OnUsageChanged();
                 return;
             case "style":
-                _settings.TaskbarStyle = arg == "pct" ? TaskbarStyle.Percentage : TaskbarStyle.Bar;
+                _settings.TaskbarStyle = arg switch
+                {
+                    "ring" => TaskbarStyle.Ring,
+                    "num" => TaskbarStyle.Number,
+                    "pct" => TaskbarStyle.Percentage,
+                    _ => TaskbarStyle.Bar,
+                };
+                _settings.Save();
+                OnUsageChanged();
+                return;
+            case "layout":
+                _settings.StripLayout = arg == "stacked" ? StripLayout.Stacked : StripLayout.SideBySide;
                 _settings.Save();
                 OnUsageChanged();
                 return;
@@ -556,6 +567,7 @@ internal sealed class Controller : Win32Window, IDisposable
 
         var menu = Native.CreatePopupMenu();
         var styleMenu = Native.CreatePopupMenu();
+        var layoutMenu = Native.CreatePopupMenu();
         var monitorMenu = Native.CreatePopupMenu();
         try
         {
@@ -564,10 +576,17 @@ internal sealed class Controller : Win32Window, IDisposable
             Native.AppendMenuW(menu, Native.MF_STRING, (UIntPtr)CmdSettings, "Settings");
             Native.AppendMenuW(menu, Native.MF_SEPARATOR, UIntPtr.Zero, null);
 
-            Native.AppendMenuW(styleMenu, Native.MF_STRING, (UIntPtr)(CmdStyleFirst + (int)TaskbarStyle.Bar), "Bar");
+            Native.AppendMenuW(styleMenu, Native.MF_STRING, (UIntPtr)(CmdStyleFirst + (int)TaskbarStyle.Ring), "Ring");
+            Native.AppendMenuW(styleMenu, Native.MF_STRING, (UIntPtr)(CmdStyleFirst + (int)TaskbarStyle.Number), "Number");
             Native.AppendMenuW(styleMenu, Native.MF_STRING, (UIntPtr)(CmdStyleFirst + (int)TaskbarStyle.Percentage), "Percentage");
-            Native.CheckMenuRadioItem(styleMenu, CmdStyleFirst, CmdStyleFirst + 1, (uint)(CmdStyleFirst + (int)_settings.TaskbarStyle), Native.MF_BYCOMMAND);
-            Native.AppendMenuW(menu, Native.MF_POPUP, (UIntPtr)(ulong)styleMenu, "Taskbar style");
+            Native.AppendMenuW(styleMenu, Native.MF_STRING, (UIntPtr)(CmdStyleFirst + (int)TaskbarStyle.Bar), "Bar");
+            Native.CheckMenuRadioItem(styleMenu, CmdStyleFirst, CmdStyleFirst + 3, (uint)(CmdStyleFirst + (int)_settings.TaskbarStyle), Native.MF_BYCOMMAND);
+            Native.AppendMenuW(menu, Native.MF_POPUP, (UIntPtr)(ulong)styleMenu, "Style");
+
+            Native.AppendMenuW(layoutMenu, Native.MF_STRING, (UIntPtr)(CmdLayoutFirst + (int)StripLayout.SideBySide), "Side by side");
+            Native.AppendMenuW(layoutMenu, Native.MF_STRING, (UIntPtr)(CmdLayoutFirst + (int)StripLayout.Stacked), "Stacked");
+            Native.CheckMenuRadioItem(layoutMenu, CmdLayoutFirst, CmdLayoutFirst + 1, (uint)(CmdLayoutFirst + (int)_settings.StripLayout), Native.MF_BYCOMMAND);
+            Native.AppendMenuW(menu, Native.MF_POPUP, (UIntPtr)(ulong)layoutMenu, "Layout");
 
             var monitors = _taskbars.ToList();
             Native.AppendMenuW(monitorMenu, Native.MF_STRING, (UIntPtr)CmdMonitorAll, "All monitors");
@@ -622,8 +641,13 @@ internal sealed class Controller : Win32Window, IDisposable
                 case CmdExit:
                     Native.PostQuitMessage(0);
                     break;
-                case >= CmdStyleFirst and <= CmdStyleFirst + 1:
+                case >= CmdStyleFirst and <= CmdStyleFirst + 3:
                     _settings.TaskbarStyle = (TaskbarStyle)(cmd - CmdStyleFirst);
+                    _settings.Save();
+                    OnUsageChanged();
+                    break;
+                case >= CmdLayoutFirst and <= CmdLayoutFirst + 1:
+                    _settings.StripLayout = (StripLayout)(cmd - CmdLayoutFirst);
                     _settings.Save();
                     OnUsageChanged();
                     break;
@@ -811,7 +835,7 @@ internal sealed class Controller : Win32Window, IDisposable
         private readonly Controller _owner;
         private readonly Taskbar _taskbar;
         private List<StripCell> _cells = new();
-        private (int Version, TaskbarStyle Style, DisplayMagnitude Mag, bool Light, int Height, int Hover) _rendered = (-1, default, default, false, 0, -1);
+        private (int Version, TaskbarStyle Style, StripLayout Layout, DisplayMagnitude Mag, bool Light, int Height, int Hover) _rendered = (-1, default, default, default, false, 0, -1);
         private int _hover = -1, _pressIndex = -1, _dragTarget = -1, _width, _x = int.MinValue, _lastTrayLeft = int.MinValue;
         private POINT _pressPt;
         private bool _tracking, _visible, _dragging;
@@ -859,16 +883,18 @@ internal sealed class Controller : Win32Window, IDisposable
 
             var providers = _owner.Visible;
             bool contentChanged = _rendered.Version != _owner.DataVersion ||
-                _rendered.Style != _owner.Settings.TaskbarStyle || _rendered.Mag != _owner.Settings.Magnitude;
+                _rendered.Style != _owner.Settings.TaskbarStyle ||
+                _rendered.Layout != _owner.Settings.StripLayout ||
+                _rendered.Mag != _owner.Settings.Magnitude;
             if (_dragging) _hover = _dragTarget;
             else if (contentChanged) _hover = -1;
 
-            var key = (_owner.DataVersion, _owner.Settings.TaskbarStyle, _owner.Settings.Magnitude, _owner.Light, tb.Height, _hover);
+            var key = (_owner.DataVersion, _owner.Settings.TaskbarStyle, _owner.Settings.StripLayout, _owner.Settings.Magnitude, _owner.Light, tb.Height, _hover);
             Bitmap? fresh = null;
             List<StripCell>? freshCells = null;
             if (key != _rendered)
             {
-                var r = StripRenderer.Render(providers, key.Item2, key.Item3, tb.Height, key.Item4, _hover);
+                var r = StripRenderer.Render(providers, key.Item2, key.Item3, key.Item4, tb.Height, key.Item5, _hover);
                 fresh = r.Bitmap;
                 freshCells = r.Cells;
             }
@@ -921,7 +947,26 @@ internal sealed class Controller : Win32Window, IDisposable
 
         public void Destroy() => DestroyHandle();
         private void RefreshVisual() => Update(_owner._anchors.TryGetValue(_taskbar.Handle, out var a) ? a : null);
-        private int HitTest(int x, int y) => _cells.FindIndex(c => c.Bounds.Contains(x, y));
+        private int HitTest(int x, int y)
+        {
+            int index = _cells.FindIndex(c => c.Bounds.Contains(x, y));
+            if (index >= 0) return index;
+            // Between stacked rows, fall back to the nearest cell in that column.
+            return _cells.Select((c, i) => (c, i))
+                .Where(t => x >= t.c.Bounds.Left && x < t.c.Bounds.Right)
+                .OrderBy(t => Math.Abs(y - (t.c.Bounds.Top + t.c.Bounds.Height / 2)))
+                .Select(t => t.i)
+                .DefaultIfEmpty(-1)
+                .First();
+        }
+
+        private bool PastCellMidpoint(int x, int y, Rectangle targetBounds, int from, int to)
+        {
+            var cur = _cells[from].Bounds;
+            if (cur.Left == targetBounds.Left)
+                return to < from ? y <= targetBounds.Top + targetBounds.Height / 2 : y >= targetBounds.Top + targetBounds.Height / 2;
+            return to < from ? x <= targetBounds.Left + targetBounds.Width / 2 : x >= targetBounds.Left + targetBounds.Width / 2;
+        }
 
         private void SetHover(int index)
         {
@@ -991,17 +1036,13 @@ internal sealed class Controller : Win32Window, IDisposable
                         if (_dragging)
                         {
                             int target = HitTest(mx, my);
-                            if (target >= 0 && target < _cells.Count && _cells[target].Provider is not null && target != _dragTarget)
+                            if (target >= 0 && target < _cells.Count && _cells[target].Provider is not null &&
+                                target != _dragTarget && PastCellMidpoint(mx, my, _cells[target].Bounds, _dragTarget, target))
                             {
-                                var tb = _cells[target].Bounds;
-                                bool pastMid = target < _dragTarget ? mx <= tb.Left + tb.Width / 2 : mx >= tb.Left + tb.Width / 2;
-                                if (pastMid)
-                                {
-                                    int from = _dragTarget;
-                                    _dragTarget = target;
-                                    _hover = target;
-                                    _owner.ReorderVisible(from, target);
-                                }
+                                int from = _dragTarget;
+                                _dragTarget = target;
+                                _hover = target;
+                                _owner.ReorderVisible(from, target);
                             }
                         }
                         return IntPtr.Zero;

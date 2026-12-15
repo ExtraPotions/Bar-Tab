@@ -25,7 +25,7 @@ Turned-off providers are never run or read, and turning one off drops its in-mem
 
 Open Settings from the gear button in the flyout (`Ctrl+,`):
 
-- **General:** Left or Used display, Short or Detailed countdowns, banked resets, Bar or Percentage taskbar style, Taskbar strip toggle, optional System tray icon toggle, Translucent flyout (Windows 11 Acrylic), Start with Windows, daily GitHub update check, T3 Code source, and multi-account Codex.
+- **General:** Left or Used display, Short or Detailed countdowns, banked resets, Style (Ring, Number, Percentage, Bar), Layout (Side by side, Stacked), Taskbar strip toggle, optional System tray icon toggle, Translucent flyout (Windows 11 Acrylic), Start with Windows, daily GitHub update check, T3 Code source, and multi-account Codex.
 - **Providers:** reorder cards and turn each provider on or off.
 - **Alerts:** optional background refresh (5, 10, 15, or 30 min) with Fluent alert banners near a chosen threshold, at 100%, and on reset. Pauses automatically while the PC is locked or displays are off.
 
