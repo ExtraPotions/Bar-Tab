@@ -16,6 +16,20 @@ internal struct POINT { public int X, Y; }
 [StructLayout(LayoutKind.Sequential)]
 internal struct SIZE { public int Cx, Cy; }
 
+[StructLayout(LayoutKind.Sequential)]
+internal struct MARGINS { public int Left, Right, Top, Bottom; }
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct PAINTSTRUCT
+{
+    public IntPtr hdc;
+    public int fErase;
+    public RECT rcPaint;
+    public int fRestore;
+    public int fIncUpdate;
+    public unsafe fixed byte rgbReserved[32];
+}
+
 [StructLayout(LayoutKind.Sequential, Pack = 1)]
 internal struct BLENDFUNCTION
 {
@@ -175,10 +189,21 @@ internal static class Native
     [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr obj);
     [DllImport("gdi32.dll")] public static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER bmi, uint usage,
         out IntPtr bits, IntPtr section, uint offset);
+    [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr hdcDest, int x, int y, int cx, int cy,
+        IntPtr hdcSrc, int x1, int y1, uint rop);
+    [DllImport("user32.dll")] public static extern IntPtr BeginPaint(IntPtr hwnd, out PAINTSTRUCT ps);
+    [DllImport("user32.dll")] public static extern bool EndPaint(IntPtr hwnd, ref PAINTSTRUCT ps);
+    [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+    [DllImport("dwmapi.dll")] public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);
 
-    public const uint WM_DESTROY = 0x0002, WM_CLOSE = 0x0010, WM_ENDSESSION = 0x0016, WM_NCDESTROY = 0x0082,
+    public const uint WM_DESTROY = 0x0002, WM_PAINT = 0x000F, WM_CLOSE = 0x0010, WM_ERASEBKGND = 0x0014,
+        WM_ENDSESSION = 0x0016, WM_NCDESTROY = 0x0082,
         WM_TIMER = 0x0113, WM_SETTINGCHANGE = 0x001A, WM_DISPLAYCHANGE = 0x007E,
         WM_POWERBROADCAST = 0x0218, WM_WTSSESSION_CHANGE = 0x02B1;
+    public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_WINDOW_CORNER_PREFERENCE = 33,
+        DWMWA_BORDER_COLOR = 34, DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    public const int DWMWCP_ROUND = 2, DWMSBT_NONE = 1, DWMSBT_MAINWINDOW = 2, DWMSBT_TRANSIENTWINDOW = 3;
+    public const uint SRCCOPY = 0x00CC0020;
     public const int PBT_APMRESUMESUSPEND = 7, PBT_APMRESUMEAUTOMATIC = 0x12, PBT_POWERSETTINGCHANGE = 0x8013;
     public const int WTS_SESSION_LOCK = 0x7, WTS_SESSION_UNLOCK = 0x8;
     public const uint NOTIFY_FOR_THIS_SESSION = 0, DEVICE_NOTIFY_WINDOW_HANDLE = 0;

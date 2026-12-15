@@ -16,6 +16,7 @@ internal sealed class Settings
     public string Monitor { get; set; } = PrimaryMonitor;
     public bool ShowTaskbarStrip { get; set; } = true;
     public bool ShowTrayIcon { get; set; } = false;
+    public bool TranslucentFlyout { get; set; } = true;
     public bool ShowBankedResets { get; set; } = true;
     public bool DailyUpdateCheck { get; set; } = true;
     public bool UseT3CodeSource { get; set; } = false;

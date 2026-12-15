@@ -13,6 +13,37 @@ internal static class DrawingUtils
         return key?.GetValue("SystemUsesLightTheme") is int v && v == 1;
     }
 
+    public static bool TransparencyEnabled()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+        return key?.GetValue("EnableTransparency") is not int v || v != 0;
+    }
+
+    // Configures native Windows 11 Acrylic backdrop (DWMSBT_TRANSIENTWINDOW) and rounded corners.
+    public static bool ApplyDwmBackdrop(IntPtr hwnd, bool light, bool acrylic)
+    {
+        if (hwnd == IntPtr.Zero) return false;
+        try
+        {
+            int dark = light ? 0 : 1;
+            Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+
+            int corner = Native.DWMWCP_ROUND;
+            Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+
+            int borderColor = light ? 0x00D8D8DC : 0x0046464C; // COLORREF (0x00BBGGRR)
+            Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
+
+            var margins = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+            Native.DwmExtendFrameIntoClientArea(hwnd, ref margins);
+
+            int backdrop = acrylic ? Native.DWMSBT_TRANSIENTWINDOW : Native.DWMSBT_NONE;
+            int hr = Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+            return hr == 0 && acrylic;
+        }
+        catch (Exception) { return false; }
+    }
+
     // Matches Juice Bar's Fluent taskbar level colors based on remaining percentage.
     public static Color RemainingLevelColor(double percentLeft, bool light) => percentLeft switch
     {

@@ -31,6 +31,8 @@ internal sealed class FlyoutPanel : Win32Window
     public event Action? Closed;
 
     private bool _visible;
+    private bool _acrylicActive;
+    private Bitmap? _backBuffer;
     private FlyoutState? _state;
     private List<FlyoutHit> _hits = new();
     private string? _hoverKey;
@@ -50,7 +52,7 @@ internal sealed class FlyoutPanel : Win32Window
 
     public FlyoutPanel(IntPtr owner) =>
         Create("BarTabFlyout", "BarTabFlyout", Native.WS_POPUP,
-            Native.WS_EX_LAYERED | Native.WS_EX_TOPMOST | Native.WS_EX_TOOLWINDOW, owner);
+            Native.WS_EX_TOPMOST | Native.WS_EX_TOOLWINDOW, owner);
 
     public void Show(FlyoutState state, int anchorRightX, int edgeY, bool above, float scale, bool light, RECT bounds)
     {
@@ -63,6 +65,7 @@ internal sealed class FlyoutPanel : Win32Window
         _bounds = bounds;
         _scrollY = 0;
         _hoverKey = null;
+        ApplyBackdrop();
         Redraw(reposition: true);
         if (!_visible)
         {
@@ -77,7 +80,17 @@ internal sealed class FlyoutPanel : Win32Window
     {
         _state = state;
         _light = light;
-        if (_visible) Redraw(reposition: true);
+        if (_visible)
+        {
+            ApplyBackdrop();
+            Redraw(reposition: true);
+        }
+    }
+
+    private void ApplyBackdrop()
+    {
+        bool wantAcrylic = (_state?.Settings.TranslucentFlyout ?? true) && DrawingUtils.TransparencyEnabled();
+        _acrylicActive = DrawingUtils.ApplyDwmBackdrop(Handle, _light, wantAcrylic);
     }
 
     public void Hide()
@@ -92,37 +105,56 @@ internal sealed class FlyoutPanel : Win32Window
         Closed?.Invoke();
     }
 
+    public new void DestroyHandle()
+    {
+        _backBuffer?.Dispose();
+        _backBuffer = null;
+        base.DestroyHandle();
+    }
+
     private void Redraw(bool reposition)
     {
         if (_state is null) return;
         int maxH = Math.Min((int)(620 * _scale), Math.Max(300, _bounds.Height - (int)(64 * _scale)));
-        var (bmp, hits, contentH) = Render(_state, _scale, _light, maxH, _scrollY, _hoverKey);
-        using (bmp)
-        {
-            _hits = hits;
-            _maxScrollY = Math.Max(0, contentH - bmp.Height);
-            if (_scrollY > _maxScrollY) _scrollY = _maxScrollY;
+        var (bmp, hits, contentH) = Render(_state, _scale, _light, maxH, _scrollY, _hoverKey, _acrylicActive);
+        _backBuffer?.Dispose();
+        _backBuffer = bmp;
+        _hits = hits;
+        _maxScrollY = Math.Max(0, contentH - bmp.Height);
+        if (_scrollY > _maxScrollY) _scrollY = _maxScrollY;
 
-            POINT? pos = null;
-            if (reposition)
-            {
-                int margin = (int)(8 * _scale);
-                int maxX = Math.Max(_bounds.Left + margin, _bounds.Right - bmp.Width - margin);
-                int maxY = Math.Max(_bounds.Top + margin, _bounds.Bottom - bmp.Height - margin);
-                pos = new POINT
-                {
-                    X = Math.Clamp(_anchorX - bmp.Width, _bounds.Left + margin, maxX),
-                    Y = Math.Clamp(_above ? _anchorY - bmp.Height : _anchorY, _bounds.Top + margin, maxY),
-                };
-            }
-            Layered.Apply(Handle, bmp, pos);
+        if (reposition)
+        {
+            int margin = (int)(8 * _scale);
+            int maxX = Math.Max(_bounds.Left + margin, _bounds.Right - bmp.Width - margin);
+            int maxY = Math.Max(_bounds.Top + margin, _bounds.Bottom - bmp.Height - margin);
+            int x = Math.Clamp(_anchorX - bmp.Width, _bounds.Left + margin, maxX);
+            int y = Math.Clamp(_above ? _anchorY - bmp.Height : _anchorY, _bounds.Top + margin, maxY);
+            Native.SetWindowPos(Handle, new IntPtr(-1), x, y, bmp.Width, bmp.Height, Native.SWP_NOACTIVATE);
         }
+        else
+        {
+            Native.SetWindowPos(Handle, IntPtr.Zero, 0, 0, bmp.Width, bmp.Height,
+                Native.SWP_NOMOVE | Native.SWP_NOACTIVATE | Native.SWP_NOZORDER);
+        }
+        Native.InvalidateRect(Handle, IntPtr.Zero, false);
     }
 
     protected override IntPtr? WndProc(uint msg, IntPtr wParam, IntPtr lParam)
     {
         switch (msg)
         {
+            case Native.WM_ERASEBKGND:
+                return (IntPtr)1;
+            case Native.WM_PAINT:
+                IntPtr hdc = Native.BeginPaint(Handle, out PAINTSTRUCT ps);
+                try
+                {
+                    if (_backBuffer is not null)
+                        Layered.BlitPremultiplied(hdc, _backBuffer);
+                }
+                finally { Native.EndPaint(Handle, ref ps); }
+                return IntPtr.Zero;
             case Native.WM_ACTIVATE:
                 if (((int)wParam & 0xFFFF) == Native.WA_INACTIVE)
                     Hide();
@@ -200,14 +232,15 @@ internal sealed class FlyoutPanel : Win32Window
 
     private static string HitKey(FlyoutHit h) => h.Arg is null ? h.Action : $"{h.Action}:{h.Arg}";
 
-    // Pure renderer used by both the live layered window and `--render` screenshot export.
+    // Pure renderer used by both the live DWM Acrylic window and `--render` screenshot export.
     public static (Bitmap Bitmap, List<FlyoutHit> Hits, int ContentHeight) Render(
         FlyoutState state,
         float scale,
         bool light,
         int maxHeight,
         int scrollY = 0,
-        string? hoverKey = null)
+        string? hoverKey = null,
+        bool acrylic = false)
     {
         int w = (int)MathF.Round(356f * scale);
         int headerH = (int)MathF.Round(46f * scale);
@@ -223,13 +256,19 @@ internal sealed class FlyoutPanel : Win32Window
         var bmp = new Bitmap(w, actualH, PixelFormat.Format32bppPArgb);
         var hits = new List<FlyoutHit>();
 
-        Color bg = light ? Color.FromArgb(245, 245, 247) : Color.FromArgb(32, 32, 36);
-        Color cardBg = light ? Color.FromArgb(255, 255, 255) : Color.FromArgb(43, 43, 48);
+        // When DWM Acrylic is active, transparent background pixels reveal the native Windows 11 frosted glass,
+        // and cards sit on translucent Fluent layers so content stays crisp over any wallpaper or window.
+        Color bg = acrylic
+            ? Color.Transparent
+            : (light ? Color.FromArgb(245, 245, 247) : Color.FromArgb(32, 32, 36));
+        Color cardBg = acrylic
+            ? (light ? Color.FromArgb(172, 255, 255, 255) : Color.FromArgb(110, 44, 44, 50))
+            : (light ? Color.FromArgb(255, 255, 255) : Color.FromArgb(43, 43, 48));
         Color border = light ? Color.FromArgb(30, 0, 0, 0) : Color.FromArgb(46, 255, 255, 255);
-        Color divider = light ? Color.FromArgb(18, 0, 0, 0) : Color.FromArgb(28, 255, 255, 255);
+        Color divider = light ? Color.FromArgb(22, 0, 0, 0) : Color.FromArgb(32, 255, 255, 255);
         Color fg = light ? Color.FromArgb(24, 24, 24) : Color.FromArgb(248, 248, 248);
-        Color muted = light ? Color.FromArgb(100, 100, 105) : Color.FromArgb(170, 170, 176);
-        Color hoverFill = light ? Color.FromArgb(16, 0, 0, 0) : Color.FromArgb(24, 255, 255, 255);
+        Color muted = light ? Color.FromArgb(90, 90, 96) : Color.FromArgb(182, 182, 188);
+        Color hoverFill = light ? Color.FromArgb(18, 0, 0, 0) : Color.FromArgb(28, 255, 255, 255);
         Color accent = DrawingUtils.AccentColor(light);
 
         using var g = Graphics.FromImage(bmp);
@@ -239,7 +278,8 @@ internal sealed class FlyoutPanel : Win32Window
         g.Clear(Color.Transparent);
 
         float panelR = 8f * scale;
-        DrawingUtils.FillRoundRect(g, new RectangleF(0.5f, 0.5f, w - 1f, actualH - 1f), panelR, bg);
+        if (!acrylic)
+            DrawingUtils.FillRoundRect(g, new RectangleF(0.5f, 0.5f, w - 1f, actualH - 1f), panelR, bg);
 
         using var titleFont = new Font(DrawingUtils.SemiboldFamilyName, 14f * scale, GraphicsUnit.Pixel);
         using var semibold13 = new Font(DrawingUtils.SemiboldFamilyName, 13f * scale, GraphicsUnit.Pixel);
@@ -353,8 +393,9 @@ internal sealed class FlyoutPanel : Win32Window
             DrawingUtils.FillRoundRect(g, new RectangleF(w - 5 * scale, thumbY, 3 * scale, thumbH), 1.5f * scale, thumbCol);
         }
 
-        // Crisp outer panel border on top
-        DrawingUtils.DrawRoundRect(g, new RectangleF(0.5f, 0.5f, w - 1f, actualH - 1f), panelR, border, 1f);
+        // Crisp outer panel border when not using DWM's native rounded border
+        if (!acrylic)
+            DrawingUtils.DrawRoundRect(g, new RectangleF(0.5f, 0.5f, w - 1f, actualH - 1f), panelR, border, 1f);
         return (bmp, hits, totalH);
     }
 
@@ -379,7 +420,7 @@ internal sealed class FlyoutPanel : Win32Window
         float rowH = 34 * s;
         return state.Tab switch
         {
-            FlyoutTab.SettingsGeneral => (int)MathF.Ceiling(topPad + tabBarH + 10 * rowH + 10 * s + 34 * s),
+            FlyoutTab.SettingsGeneral => (int)MathF.Ceiling(topPad + tabBarH + 11 * rowH + 10 * s + 34 * s),
             FlyoutTab.SettingsProviders => (int)MathF.Ceiling(topPad + tabBarH + Math.Max(1, state.ConfigurableProviders.Count) * (38 * s) + 12 * s),
             FlyoutTab.SettingsAlerts => (int)MathF.Ceiling(topPad + tabBarH + 6 * rowH + 12 * s),
             _ => (int)(260 * s),
@@ -621,6 +662,9 @@ internal sealed class FlyoutPanel : Win32Window
                 regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
 
             DrawToggleRow(g, pad, innerW, ref y, rowH, "System tray icon", set.ShowTrayIcon, "toggle", "tray",
+                regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
+
+            DrawToggleRow(g, pad, innerW, ref y, rowH, "Translucent flyout", set.TranslucentFlyout, "toggle", "translucent",
                 regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
 
             DrawToggleRow(g, pad, innerW, ref y, rowH, "Start with Windows", state.StartupEnabled, "toggle", "startup",

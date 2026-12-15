@@ -137,11 +137,11 @@ internal static class Program
         settings.SetEnabled("grokbuild", false);
 
         const float scale = 1.5f;
-        var darkUsage = FlyoutPanel.Render(new FlyoutState(FlyoutTab.Usage, sample, configurable, settings, true, null, now), scale, false, 1600).Bitmap;
-        var lightUsage = FlyoutPanel.Render(new FlyoutState(FlyoutTab.Usage, sample, configurable, settings, true, null, now), scale, true, 1600).Bitmap;
-        var darkGen = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsGeneral, sample, configurable, settings, true, null, now), scale, false, 1600).Bitmap;
-        var darkProv = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsProviders, sample, configurable, settings, true, null, now), scale, false, 1600).Bitmap;
-        var darkAlerts = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsAlerts, sample, configurable, settings, true, null, now), scale, false, 1600).Bitmap;
+        var darkUsage = FlyoutPanel.Render(new FlyoutState(FlyoutTab.Usage, sample, configurable, settings, true, null, now), scale, false, 1600, acrylic: true).Bitmap;
+        var lightUsage = FlyoutPanel.Render(new FlyoutState(FlyoutTab.Usage, sample, configurable, settings, true, null, now), scale, true, 1600, acrylic: true).Bitmap;
+        var darkGen = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsGeneral, sample, configurable, settings, true, null, now), scale, false, 1600, acrylic: true).Bitmap;
+        var darkProv = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsProviders, sample, configurable, settings, true, null, now), scale, false, 1600, acrylic: true).Bitmap;
+        var darkAlerts = FlyoutPanel.Render(new FlyoutState(FlyoutTab.SettingsAlerts, sample, configurable, settings, true, null, now), scale, false, 1600, acrylic: true).Bitmap;
 
         int tbH = (int)(48 * scale);
         var stripDarkBar = StripRenderer.Render(sample, TaskbarStyle.Bar, DisplayMagnitude.Left, tbH, false, 1).Bitmap;
@@ -164,25 +164,53 @@ internal static class Program
             using (var g = Graphics.FromImage(sheet))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.Clear(Color.FromArgb(20, 20, 24));
+                // Subtle neutral studio backdrop with soft tonal light behind the translucent Acrylic panels
+                using (var bgBrush = new LinearGradientBrush(
+                    new Rectangle(0, 0, sheetW, sheetH),
+                    Color.FromArgb(20, 24, 30),
+                    Color.FromArgb(28, 22, 26),
+                    35f))
+                {
+                    g.FillRectangle(bgBrush, 0, 0, sheetW, sheetH);
+                }
+                using (var band1 = new LinearGradientBrush(
+                    new Rectangle(0, 0, sheetW, sheetH),
+                    Color.FromArgb(48, 72, 128, 170),
+                    Color.FromArgb(0, 72, 128, 170),
+                    15f))
+                {
+                    g.FillRectangle(band1, 0, 0, sheetW, sheetH);
+                }
 
                 // Top taskbar strip comparison bars (dark + light)
-                using (var darkTb = new SolidBrush(Color.FromArgb(30, 30, 34)))
+                using (var darkTb = new SolidBrush(Color.FromArgb(220, 30, 30, 34)))
                     g.FillRectangle(darkTb, pad, pad, sheetW - pad * 2, tbH);
                 g.DrawImage(stripDarkBar, pad + 16, pad);
                 g.DrawImage(stripDarkPct, pad + 32 + stripDarkBar.Width + 24, pad);
 
-                using (var lightTb = new SolidBrush(Color.FromArgb(236, 236, 240)))
+                using (var lightTb = new SolidBrush(Color.FromArgb(232, 236, 238, 242)))
                     g.FillRectangle(lightTb, pad, pad + stripRowH, sheetW - pad * 2, tbH);
                 g.DrawImage(stripLightBar, pad + 16, pad + stripRowH);
                 g.DrawImage(stripLightPct, pad + 32 + stripLightBar.Width + 24, pad + stripRowH);
 
+                void DrawAcrylicPanel(Bitmap panel, int px, int py, bool light)
+                {
+                    var rect = new RectangleF(px, py, panel.Width, panel.Height);
+                    float r = 8f * scale;
+                    // Simulated Windows 11 Transient Acrylic tint layer behind transparent pixels
+                    Color frost = light ? Color.FromArgb(198, 244, 246, 250) : Color.FromArgb(182, 28, 30, 34);
+                    Color border = light ? Color.FromArgb(46, 0, 0, 0) : Color.FromArgb(56, 255, 255, 255);
+                    DrawingUtils.FillRoundRect(g, rect, r, frost);
+                    g.DrawImage(panel, px, py);
+                    DrawingUtils.DrawRoundRect(g, new RectangleF(px + 0.5f, py + 0.5f, panel.Width - 1f, panel.Height - 1f), r, border, 1f);
+                }
+
                 int y0 = pad * 2 + stripRowH * 2;
-                g.DrawImage(darkUsage, pad, y0);
-                g.DrawImage(lightUsage, pad * 2 + colW, y0);
-                g.DrawImage(darkGen, pad * 3 + colW * 2, y0);
-                g.DrawImage(darkProv, pad * 3 + colW * 2, y0 + darkGen.Height + pad);
-                g.DrawImage(darkAlerts, pad * 3 + colW * 2, y0 + darkGen.Height + pad + darkProv.Height + pad);
+                DrawAcrylicPanel(darkUsage, pad, y0, false);
+                DrawAcrylicPanel(lightUsage, pad * 2 + colW, y0, true);
+                DrawAcrylicPanel(darkGen, pad * 3 + colW * 2, y0, false);
+                DrawAcrylicPanel(darkProv, pad * 3 + colW * 2, y0 + darkGen.Height + pad, false);
+                DrawAcrylicPanel(darkAlerts, pad * 3 + colW * 2, y0 + darkGen.Height + pad + darkProv.Height + pad, false);
             }
             string fullPath = Path.GetFullPath(path);
             Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
