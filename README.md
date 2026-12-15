@@ -19,7 +19,7 @@ AI usage limits and reset timers, right on the Windows 11 taskbar. Each enabled 
 
 ## Styles
 
-<img src="assets/styles.png" width="420" alt="Every Bar Tab style and layout on dark and light taskbars">
+<img src="assets/styles.gif" width="680" alt="Every Bar Tab style (Ring, Num, %, Bar) and layout (Side by side and Stacked), dark and light taskbar">
 
 ## Providers
 
