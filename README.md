@@ -4,12 +4,22 @@
 
 AI usage limits and reset timers, right on the Windows 11 taskbar. Each enabled provider sits left of the notification area (or beside [Juice Bar](https://github.com/ExtraPotions/Juice-Bar) if installed), with a brand icon and a colour-coded level: green, amber at 50% remaining and below, red at 20% remaining and below.
 
-<img src="assets/preview.png" width="520" alt="Bar Tab taskbar strips, dark and light Acrylic flyouts, and Settings tabs">
+<img src="assets/taskbar.png" width="460" alt="Bar Tab on the Windows 11 taskbar, hovering Claude">
 
 - **Hover** a provider on the taskbar to see every separate limit and reset time.
 - **Click** to open the Windows 11 Acrylic flyout panel with separate bars for each window (five-hour, weekly, per-model), local reset times, countdowns, and banked reset credits.
 - **Drag** tiles on the taskbar (side by side or across stacked rows) or use **Settings → Providers** to reorder.
 - **Right-click** for quick actions, Style, Layout, per-provider Taskbar bucket, monitor selection, optional system tray icon, and Start with Windows.
+
+## Flyout and settings
+
+<img src="assets/flyout.png" width="640" alt="Bar Tab dark and light Windows 11 Acrylic flyouts">
+
+<img src="assets/settings.png" width="640" alt="Bar Tab tabbed Settings panel showing General, Providers, and Alerts">
+
+## Styles
+
+<img src="assets/styles.png" width="420" alt="Every Bar Tab style and layout on dark and light taskbars">
 
 ## Providers
 
