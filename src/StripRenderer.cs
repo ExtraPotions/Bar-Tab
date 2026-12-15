@@ -74,9 +74,10 @@ internal static class StripRenderer
                 bool muted = !p.HasValidReading || p.IsStale;
 
                 float badgeSz = 18f * s;
-                float badgeX = rect.X + (rect.Width - badgeSz) / 2f;
+                float iconW = dupIndex[i] > 0 ? 23f * s : badgeSz;
+                float badgeX = rect.X + (rect.Width - iconW) / 2f;
                 float badgeY = rect.Y + 4f * s;
-                DrawingUtils.DrawProviderBadge(g, new RectangleF(badgeX, badgeY, badgeSz, badgeSz),
+                DrawingUtils.DrawProviderIcon(g, new RectangleF(badgeX, badgeY, iconW, badgeSz),
                     p.Kind, dupIndex[i], light, muted, s);
 
                 if (style == TaskbarStyle.Bar)

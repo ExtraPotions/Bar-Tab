@@ -134,43 +134,34 @@ internal static class DrawingUtils
         FillRoundRect(g, knobRect, knobRadius, knobFill);
     }
 
-    public static string ProviderMonogram(ProviderKind kind) => kind switch
+    // Crisp monochrome provider vector icon with optional duplicate-account index badge (1, 2, ...).
+    public static void DrawProviderIcon(Graphics g, RectangleF rect, ProviderKind kind, int duplicateIndex, bool light, bool muted, float scale)
     {
-        ProviderKind.Claude => "Cl",
-        ProviderKind.Codex => "Cx",
-        ProviderKind.Cursor => "Cu",
-        ProviderKind.Antigravity => "Ag",
-        ProviderKind.GrokBuild => "Gb",
-        _ => "AI",
-    };
-
-    // Crisp monochrome rounded-square provider mark (keeps quota health colors the sole chromatic signal).
-    public static void DrawProviderBadge(Graphics g, RectangleF rect, ProviderKind kind, int duplicateIndex, bool light, bool muted, float scale)
-    {
-        float radius = 4f * scale;
-        Color bg = light
-            ? Color.FromArgb(muted ? 14 : 24, 0, 0, 0)
-            : Color.FromArgb(muted ? 22 : 36, 255, 255, 255);
-        Color border = light
-            ? Color.FromArgb(muted ? 22 : 42, 0, 0, 0)
-            : Color.FromArgb(muted ? 28 : 54, 255, 255, 255);
         Color fg = light
-            ? Color.FromArgb(muted ? 130 : 235, 26, 26, 26)
-            : Color.FromArgb(muted ? 140 : 245, 255, 255, 255);
+            ? Color.FromArgb(muted ? 120 : 230, 24, 24, 24)
+            : Color.FromArgb(muted ? 130 : 242, 255, 255, 255);
 
-        FillRoundRect(g, rect, radius, bg);
-        DrawRoundRect(g, new RectangleF(rect.X + 0.5f, rect.Y + 0.5f, rect.Width - 1f, rect.Height - 1f), radius, border, 1f);
+        if (duplicateIndex <= 0)
+        {
+            ProviderIcons.Draw(g, rect, kind, fg);
+            return;
+        }
 
-        string text = duplicateIndex > 0 ? $"{ProviderMonogram(kind)[0]}{duplicateIndex}" : ProviderMonogram(kind);
-        using var font = new Font(SemiboldFamilyName, MathF.Max(8f, rect.Height * 0.54f), GraphicsUnit.Pixel);
+        // Shift icon slightly left and tuck a crisp small account number at bottom-right (matching Juice Bar).
+        float iconSz = rect.Height * 0.90f;
+        var iconRect = new RectangleF(rect.X, rect.Y + (rect.Height - iconSz) / 2f, iconSz, iconSz);
+        ProviderIcons.Draw(g, iconRect, kind, fg);
+
+        using var font = new Font(SemiboldFamilyName, MathF.Max(8f, rect.Height * 0.56f), GraphicsUnit.Pixel);
         using var brush = new SolidBrush(fg);
         using var fmt = new StringFormat(StringFormat.GenericTypographic)
         {
-            Alignment = StringAlignment.Center,
-            LineAlignment = StringAlignment.Center,
+            Alignment = StringAlignment.Far,
+            LineAlignment = StringAlignment.Far,
             FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.NoClip,
         };
-        g.DrawString(text, font, brush, rect, fmt);
+        g.DrawString(duplicateIndex.ToString(), font, brush,
+            new RectangleF(rect.X, rect.Y, rect.Width + 2f * scale, rect.Height + 1f * scale), fmt);
     }
 
     // Compact 3-bar Bar Tab glyph for idle taskbar tile and tray icon.

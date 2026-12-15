@@ -498,9 +498,9 @@ internal sealed class FlyoutPanel : Win32Window
                 float cw = cardRect.Width - 24 * s;
 
                 // Card header
-                float badgeSz = 20 * s;
-                DrawingUtils.DrawProviderBadge(g, new RectangleF(cx, cy + 1 * s, badgeSz, badgeSz),
-                    snap.Kind, dupIndex[i], light, !snap.HasValidReading || snap.IsStale, s);
+                float badgeSz = 19 * s;
+                DrawingUtils.DrawProviderIcon(g, new RectangleF(cx, cy + 1.5f * s, badgeSz, badgeSz),
+                    snap.Kind, 0, light, !snap.HasValidReading || snap.IsStale, s);
 
                 float nameX = cx + badgeSz + 8 * s;
                 var nameSz = g.MeasureString(snap.Name, semibold13, PointF.Empty, fmtLeft);
@@ -712,7 +712,7 @@ internal sealed class FlyoutPanel : Win32Window
 
                 float badgeX = dnBtn.Right + 8 * s;
                 float badgeSz = 18 * s;
-                DrawingUtils.DrawProviderBadge(g, new RectangleF(badgeX, y + (34 * s - badgeSz) / 2f, badgeSz, badgeSz),
+                DrawingUtils.DrawProviderIcon(g, new RectangleF(badgeX, y + (34 * s - badgeSz) / 2f, badgeSz, badgeSz),
                     kind, 0, light, !enabled, s);
 
                 g.DrawString(name, regular12, enabled ? fgBrush : mutedBrush,
