@@ -3,11 +3,11 @@ using System.Drawing.Drawing2D;
 
 namespace BarTab;
 
-// Pure GDI+ vector provider icons (no external bitmaps), scaled cleanly for both
-// 16-18 px taskbar tiles and 18-20 px flyout/settings rows.
+// Pure GDI+ vector provider icons with brand color palettes tuned for both dark and light
+// Windows 11 surfaces (softened when muted/stale).
 internal static class ProviderIcons
 {
-    public static void Draw(Graphics g, RectangleF rect, ProviderKind kind, Color color)
+    public static void Draw(Graphics g, RectangleF rect, ProviderKind kind, bool light, bool muted)
     {
         var state = g.Save();
         try
@@ -19,22 +19,29 @@ internal static class ProviderIcons
             g.TranslateTransform(ox, oy);
             g.ScaleTransform(s, s);
 
+            int alpha = muted ? 135 : 255;
             switch (kind)
             {
                 case ProviderKind.Claude:
-                    DrawClaude(g, color);
+                    DrawClaude(g, light
+                        ? Color.FromArgb(alpha, 204, 98, 60)
+                        : Color.FromArgb(alpha, 226, 125, 90));
                     break;
                 case ProviderKind.Codex:
-                    DrawCodex(g, color);
+                    DrawCodex(g, light
+                        ? Color.FromArgb(alpha, 16, 163, 127)
+                        : Color.FromArgb(alpha, 56, 206, 168));
                     break;
                 case ProviderKind.Cursor:
-                    DrawCursor(g, color);
+                    DrawCursor(g, light, alpha);
                     break;
                 case ProviderKind.Antigravity:
-                    DrawAntigravity(g, color);
+                    DrawAntigravity(g, light, alpha);
                     break;
                 case ProviderKind.GrokBuild:
-                    DrawGrok(g, color);
+                    DrawGrok(g, light
+                        ? Color.FromArgb(alpha, 108, 70, 214)
+                        : Color.FromArgb(alpha, 174, 138, 250));
                     break;
             }
         }
@@ -44,7 +51,7 @@ internal static class ProviderIcons
         }
     }
 
-    // 12-spoke tapered sunburst with solid hub (Claude).
+    // 12-spoke tapered sunburst with solid hub (Claude terracotta).
     private static void DrawClaude(Graphics g, Color color)
     {
         using var brush = new SolidBrush(color);
@@ -75,10 +82,10 @@ internal static class ProviderIcons
         g.FillEllipse(brush, cx - 3.0f, cy - 3.0f, 6.0f, 6.0f);
     }
 
-    // 6-fold interlocking hexagonal blossom knot (Codex / OpenAI).
+    // 6-fold interlocking hexagonal blossom knot (Codex / OpenAI teal).
     private static void DrawCodex(Graphics g, Color color)
     {
-        using var pen = new Pen(color, 1.75f)
+        using var pen = new Pen(color, 1.8f)
         {
             StartCap = LineCap.Round,
             EndCap = LineCap.Round,
@@ -96,7 +103,6 @@ internal static class ProviderIcons
             double rad = baseDeg * Math.PI / 180.0;
             double nextRad = (baseDeg + 60.0) * Math.PI / 180.0;
 
-            // Inner hexagon edge segment extending cleanly into the outer petal arc.
             float hx0 = cx + (float)Math.Cos(rad) * hexR;
             float hy0 = cy + (float)Math.Sin(rad) * hexR;
             float hx1 = cx + (float)Math.Cos(nextRad) * hexR;
@@ -106,11 +112,9 @@ internal static class ProviderIcons
             float acx = cx + (float)Math.Cos(arcCenterRad) * loopOffset;
             float acy = cy + (float)Math.Sin(arcCenterRad) * loopOffset;
 
-            // Outer petal arc (~205 degrees)
             float startAngle = (float)(baseDeg - 72.0);
             g.DrawArc(pen, acx - loopR, acy - loopR, loopR * 2f, loopR * 2f, startAngle, 204f);
 
-            // Strut connecting the inner hexagon edge out to the petal
             double strutRad = (baseDeg + 90.0) * Math.PI / 180.0;
             float sx = hx0 + (float)Math.Cos(strutRad) * 6.2f;
             float sy = hy0 + (float)Math.Sin(strutRad) * 6.2f;
@@ -119,8 +123,8 @@ internal static class ProviderIcons
         }
     }
 
-    // Faceted isometric 3D cube with directional cursor caret (Cursor).
-    private static void DrawCursor(Graphics g, Color color)
+    // Faceted isometric 3D cube with directional cursor caret (Cursor cobalt/azure).
+    private static void DrawCursor(Graphics g, bool light, int alpha)
     {
         const float cx = 12f, cy = 12f, r = 9.8f;
         PointF Vertex(double deg)
@@ -137,28 +141,25 @@ internal static class ProviderIcons
         var topLeft = Vertex(210);
         var center = new PointF(cx, cy);
 
-        // Top face (softest tone)
-        using (var topBrush = new SolidBrush(Color.FromArgb((int)(color.A * 0.42f), color.R, color.G, color.B)))
+        Color topCol = light ? Color.FromArgb(alpha, 128, 174, 245) : Color.FromArgb(alpha, 92, 138, 214);
+        Color leftCol = light ? Color.FromArgb(alpha, 66, 118, 214) : Color.FromArgb(alpha, 118, 168, 245);
+        Color rightCol = light ? Color.FromArgb(alpha, 38, 86, 184) : Color.FromArgb(alpha, 168, 208, 255);
+        Color caretCol = light ? Color.FromArgb(alpha, 24, 62, 148) : Color.FromArgb(alpha, 224, 240, 255);
+
+        using (var topBrush = new SolidBrush(topCol))
             g.FillPolygon(topBrush, new[] { top, topRight, center, topLeft });
-
-        // Left face (medium tone)
-        using (var leftBrush = new SolidBrush(Color.FromArgb((int)(color.A * 0.68f), color.R, color.G, color.B)))
+        using (var leftBrush = new SolidBrush(leftCol))
             g.FillPolygon(leftBrush, new[] { topLeft, center, bottom, botLeft });
-
-        // Right face (brightest tone)
-        using (var rightBrush = new SolidBrush(Color.FromArgb((int)(color.A * 0.96f), color.R, color.G, color.B)))
+        using (var rightBrush = new SolidBrush(rightCol))
             g.FillPolygon(rightBrush, new[] { topRight, botRight, bottom, center });
-
-        // Crisp inner directional cursor triangle on the upper-right facet
-        using (var caretBrush = new SolidBrush(color))
+        using (var caretBrush = new SolidBrush(caretCol))
             g.FillPolygon(caretBrush, new[] { top, topRight, center });
     }
 
-    // Sweeping tapered arch / floating A-wing (Antigravity).
-    private static void DrawAntigravity(Graphics g, Color color)
+    // Sweeping tapered arch / floating A-wing with Google 4-color spectrum (Antigravity).
+    private static void DrawAntigravity(Graphics g, bool light, int alpha)
     {
         using var path = new GraphicsPath();
-        // Outer sweeping arch from left foot up to rounded peak and down to right foot
         path.AddBezier(
             new PointF(3.8f, 20.2f),
             new PointF(6.2f, 11.4f),
@@ -169,13 +170,11 @@ internal static class ProviderIcons
             new PointF(14.8f, 3.2f),
             new PointF(17.8f, 11.4f),
             new PointF(20.2f, 20.2f));
-        // Right rounded foot
         path.AddBezier(
             new PointF(20.2f, 20.2f),
             new PointF(19.6f, 21.4f),
             new PointF(17.6f, 21.1f),
             new PointF(16.6f, 19.3f));
-        // Inner floating arch curve
         path.AddBezier(
             new PointF(16.6f, 19.3f),
             new PointF(14.5f, 15.2f),
@@ -186,7 +185,6 @@ internal static class ProviderIcons
             new PointF(10.7f, 12.6f),
             new PointF(9.5f, 15.2f),
             new PointF(7.4f, 19.3f));
-        // Left rounded foot
         path.AddBezier(
             new PointF(7.4f, 19.3f),
             new PointF(6.4f, 21.1f),
@@ -194,11 +192,36 @@ internal static class ProviderIcons
             new PointF(3.8f, 20.2f));
         path.CloseFigure();
 
-        using var brush = new SolidBrush(color);
+        using var brush = new LinearGradientBrush(
+            new PointF(3.5f, 20.5f),
+            new PointF(20.5f, 4.0f),
+            Color.FromArgb(alpha, 234, 67, 53),
+            Color.FromArgb(alpha, 66, 133, 244));
+
+        var blend = new ColorBlend
+        {
+            Positions = new[] { 0.0f, 0.34f, 0.66f, 1.0f },
+            Colors = light
+                ? new[]
+                {
+                    Color.FromArgb(alpha, 226, 62, 48),  // Red
+                    Color.FromArgb(alpha, 236, 168, 4),  // Amber-Yellow
+                    Color.FromArgb(alpha, 38, 156, 72),  // Green
+                    Color.FromArgb(alpha, 52, 118, 232), // Blue
+                }
+                : new[]
+                {
+                    Color.FromArgb(alpha, 255, 108, 94),  // Coral-Red
+                    Color.FromArgb(alpha, 255, 209, 72),  // Warm Yellow
+                    Color.FromArgb(alpha, 82, 204, 116),  // Bright Green
+                    Color.FromArgb(alpha, 106, 168, 255), // Bright Blue
+                },
+        };
+        brush.InterpolationColors = blend;
         g.FillPath(brush, path);
     }
 
-    // Slashed orbit ring (Grok Build).
+    // Slashed orbit ring (Grok Build violet-indigo).
     private static void DrawGrok(Graphics g, Color color)
     {
         using var ringPen = new Pen(color, 2.2f)
@@ -206,10 +229,8 @@ internal static class ProviderIcons
             StartCap = LineCap.Round,
             EndCap = LineCap.Round,
         };
-        // Open orbit circle (gap at upper-right where the diagonal slash breaks out)
         g.DrawArc(ringPen, 4.6f, 5.2f, 14.8f, 14.8f, 30f, 285f);
 
-        // Bold diagonal ascending slash cutting across the orbit
         using var slashPath = new GraphicsPath();
         slashPath.AddPolygon(new[]
         {

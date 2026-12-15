@@ -134,26 +134,25 @@ internal static class DrawingUtils
         FillRoundRect(g, knobRect, knobRadius, knobFill);
     }
 
-    // Crisp monochrome provider vector icon with optional duplicate-account index badge (1, 2, ...).
+    // Brand-colored provider vector icon with optional duplicate-account index badge (1, 2, ...).
     public static void DrawProviderIcon(Graphics g, RectangleF rect, ProviderKind kind, int duplicateIndex, bool light, bool muted, float scale)
     {
-        Color fg = light
-            ? Color.FromArgb(muted ? 120 : 230, 24, 24, 24)
-            : Color.FromArgb(muted ? 130 : 242, 255, 255, 255);
-
         if (duplicateIndex <= 0)
         {
-            ProviderIcons.Draw(g, rect, kind, fg);
+            ProviderIcons.Draw(g, rect, kind, light, muted);
             return;
         }
 
         // Shift icon slightly left and tuck a crisp small account number at bottom-right (matching Juice Bar).
         float iconSz = rect.Height * 0.90f;
         var iconRect = new RectangleF(rect.X, rect.Y + (rect.Height - iconSz) / 2f, iconSz, iconSz);
-        ProviderIcons.Draw(g, iconRect, kind, fg);
+        ProviderIcons.Draw(g, iconRect, kind, light, muted);
 
+        Color numFg = light
+            ? Color.FromArgb(muted ? 120 : 225, 24, 24, 24)
+            : Color.FromArgb(muted ? 130 : 238, 255, 255, 255);
         using var font = new Font(SemiboldFamilyName, MathF.Max(8f, rect.Height * 0.56f), GraphicsUnit.Pixel);
-        using var brush = new SolidBrush(fg);
+        using var brush = new SolidBrush(numFg);
         using var fmt = new StringFormat(StringFormat.GenericTypographic)
         {
             Alignment = StringAlignment.Far,
