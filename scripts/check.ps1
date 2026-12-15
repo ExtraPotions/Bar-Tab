@@ -322,10 +322,12 @@ if (-not $SkipGit) {
         if (-not (Test-Path -LiteralPath (Join-Path $Root ".git"))) {
             return @("Not a git repository: $Root")
         }
-        $userName = (& git -C $Root config user.name 2>$null | Out-String).Trim()
-        $userEmail = (& git -C $Root config user.email 2>$null | Out-String).Trim()
-        if ($userName -ne $ExpectedAuthor) { $errs += "git user.name is '$userName' (expected '$ExpectedAuthor')" }
-        if ($userEmail -ne $ExpectedEmail) { $errs += "git user.email is '$userEmail' (expected '$ExpectedEmail')" }
+        if ($env:GITHUB_ACTIONS -ne "true") {
+            $userName = (& git -C $Root config user.name 2>$null | Out-String).Trim()
+            $userEmail = (& git -C $Root config user.email 2>$null | Out-String).Trim()
+            if ($userName -ne $ExpectedAuthor) { $errs += "git user.name is '$userName' (expected '$ExpectedAuthor')" }
+            if ($userEmail -ne $ExpectedEmail) { $errs += "git user.email is '$userEmail' (expected '$ExpectedEmail')" }
+        }
 
         $localHooksPath = (& git -C $Root config --local --get core.hooksPath 2>$null | Out-String).Trim()
         if ($localHooksPath) {
