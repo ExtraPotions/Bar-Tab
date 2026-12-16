@@ -191,6 +191,7 @@ internal sealed class Controller : Win32Window, IDisposable
                 return;
             case "quit":
                 _flyout.Hide();
+                Program.Log("exit: flyout Quit");
                 Native.PostQuitMessage(0);
                 return;
             case "refresh":
@@ -754,6 +755,7 @@ internal sealed class Controller : Win32Window, IDisposable
                     ApplyToggle("startup");
                     break;
                 case CmdExit:
+                    Program.Log("exit: menu Exit");
                     Native.PostQuitMessage(0);
                     break;
                 case >= CmdStyleFirst and <= CmdStyleFirst + 3:
@@ -876,7 +878,14 @@ internal sealed class Controller : Win32Window, IDisposable
                 return IntPtr.Zero;
 
             case Native.WM_CLOSE:
+                Program.Log("exit: WM_CLOSE");
+                Native.PostQuitMessage(0);
+                return IntPtr.Zero;
+
             case Native.WM_ENDSESSION:
+                // wParam is FALSE when the shutdown or logoff was cancelled; keep running then.
+                if (wParam == IntPtr.Zero) return IntPtr.Zero;
+                Program.Log("exit: WM_ENDSESSION");
                 Native.PostQuitMessage(0);
                 return IntPtr.Zero;
         }
