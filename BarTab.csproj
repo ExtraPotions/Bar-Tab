@@ -9,7 +9,7 @@
     <AssemblyName>BarTab</AssemblyName>
     <RootNamespace>BarTab</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <Authors>expDARE</Authors>
     <Company>ExtraPotions</Company>
     <Product>Bar Tab</Product>
