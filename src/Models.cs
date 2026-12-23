@@ -151,6 +151,7 @@ internal enum UsageAlertKind
     Reached,
     Reset,
     BankedResetUsed,
+    RunsOut,
 }
 
 internal sealed record UsageAlert(

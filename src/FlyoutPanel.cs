@@ -432,7 +432,7 @@ internal sealed class FlyoutPanel : Win32Window
         {
             FlyoutTab.SettingsGeneral => (int)MathF.Ceiling(topPad + tabBarH + 12 * rowH + 10 * s + 34 * s),
             FlyoutTab.SettingsProviders => (int)MathF.Ceiling(topPad + tabBarH + MeasureProvidersHeight(state, s) + 12 * s),
-            FlyoutTab.SettingsAlerts => (int)MathF.Ceiling(topPad + tabBarH + 7 * rowH + 12 * s),
+            FlyoutTab.SettingsAlerts => (int)MathF.Ceiling(topPad + tabBarH + 8 * rowH + 12 * s),
             _ => (int)(260 * s),
         };
     }
@@ -890,6 +890,9 @@ internal sealed class FlyoutPanel : Win32Window
                 regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
 
             DrawToggleRow(g, pad, innerW, ref y, rowH, "Reset alert", set.AlertReset, "toggle", "alertreset",
+                regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
+
+            DrawToggleRow(g, pad, innerW, ref y, rowH, "Pace alert", set.AlertPace, "toggle", "alertpace",
                 regular12, fgBrush, light, bodyClip, hoverKey, hits, s);
 
             DrawToggleRow(g, pad, innerW, ref y, rowH, "Auto-use reset at 100%", set.AutoUseBankedResetAtLimit, "toggle", "autobanked",

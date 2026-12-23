@@ -27,6 +27,7 @@ internal sealed class AlertBanner : Win32Window
             UsageAlertKind.BankedResetUsed => alert.CustomStatus ?? "Reset applied",
             UsageAlertKind.Reset => "Reset",
             UsageAlertKind.Reached => magnitude == DisplayMagnitude.Left ? "0% left" : "100% used",
+            UsageAlertKind.RunsOut => alert.CustomStatus ?? "Runs out soon",
             _ => magnitude == DisplayMagnitude.Left
                 ? $"{Formatters.FormatPercentNumber(100.0 - alert.UsedPercent)} left"
                 : $"{Formatters.FormatPercentNumber(alert.UsedPercent)} used",
@@ -36,6 +37,7 @@ internal sealed class AlertBanner : Win32Window
             UsageAlertKind.BankedResetUsed => DrawingUtils.RemainingLevelColor(100, light),
             UsageAlertKind.Reset => DrawingUtils.RemainingLevelColor(100, light),
             UsageAlertKind.Reached => DrawingUtils.RemainingLevelColor(0, light),
+            UsageAlertKind.RunsOut => DrawingUtils.RemainingLevelColor(Math.Min(100.0 - alert.UsedPercent, 50), light),
             _ => DrawingUtils.RemainingLevelColor(100.0 - alert.UsedPercent, light),
         };
 

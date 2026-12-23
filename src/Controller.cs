@@ -426,6 +426,9 @@ internal sealed class Controller : Win32Window, IDisposable
             case "alertreset":
                 _settings.AlertReset = !_settings.AlertReset;
                 break;
+            case "alertpace":
+                _settings.AlertPace = !_settings.AlertPace;
+                break;
             default:
                 return;
         }

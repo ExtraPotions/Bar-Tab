@@ -42,7 +42,7 @@ Open Settings from the gear button in the flyout (`Ctrl+,`):
 
 - **General:** Left or Used display, Short or Detailed countdowns, banked resets, allow using banked resets, Style (`Ring`, `Number`, `Percentage`, `Bar`), Layout (`Side by side`, `Stacked`), Taskbar strip toggle, optional System tray icon toggle, Start with Windows, daily GitHub update check, T3 Code source, and multi-account Codex. The flyout follows Windows' Dark/Light theme, Transparency effects (Windows 11 Acrylic), and accent color automatically.
 - **Providers:** reorder cards, turn each provider on or off, set DPAPI-encrypted API keys for key-based providers, and pick a specific taskbar bucket per provider (or leave on **Auto** for the tightest limit, or the one on pace to run out first when the tightest still has 10% or more left). Also reachable under **Taskbar bucket** in the right-click menu.
-- **Alerts:** optional background refresh (5, 10, 15, or 30 min) with Fluent alert banners near a chosen threshold, at 100%, on reset, and optional **Auto-use reset at 100%** for banked resets. Pauses automatically while the PC is locked or displays are off.
+- **Alerts:** optional background refresh (5, 10, 15, or 30 min) with Fluent alert banners near a chosen threshold, at 100%, on reset, when a limit goes on pace to run out before it resets, and optional **Auto-use reset at 100%** for banked resets. Pauses automatically while the PC is locked or displays are off.
 
 ## Requirements
 

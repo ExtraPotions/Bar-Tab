@@ -52,6 +52,7 @@ internal sealed class Settings
     public int AlertThresholdUsedPercent { get; set; } = 80;
     public bool AlertReached { get; set; } = false;
     public bool AlertReset { get; set; } = false;
+    public bool AlertPace { get; set; } = false;
 
     public List<string> DisabledProviders { get; set; } = new();
     public List<string> EnabledOptionalProviders { get; set; } = new();

@@ -10,7 +10,8 @@ internal sealed class UsageManager : IDisposable
         DateTimeOffset? LastResetsAt,
         bool NearFired,
         bool ReachedFired,
-        bool AutoResetFired);
+        bool AutoResetFired,
+        bool PaceFired);
 
     private readonly object _gate = new();
     private readonly Dictionary<string, ProviderSnapshot> _snapshots = new(StringComparer.OrdinalIgnoreCase);
@@ -458,7 +459,7 @@ internal sealed class UsageManager : IDisposable
 
     private void EvaluateAlertsLocked(ProviderSnapshot snap, Settings settings, List<UsageAlert> alerts, List<string> autoConsumeKeys)
     {
-        bool checkAlerts = settings.AlertNearLimit || settings.AlertReached || settings.AlertReset;
+        bool checkAlerts = settings.AlertNearLimit || settings.AlertReached || settings.AlertReset || settings.AlertPace;
         bool canAutoConsume = settings.AllowUseBankedResets && settings.AutoUseBankedResetAtLimit &&
             snap.BankedResets is { CanConsume: true, AvailableCount: > 0 } &&
             !_consuming.Contains(snap.Key);
@@ -478,7 +479,8 @@ internal sealed class UsageManager : IDisposable
                     w.ResetsAt,
                     NearFired: used >= threshold,
                     ReachedFired: used >= 99.5,
-                    AutoResetFired: false);
+                    AutoResetFired: false,
+                    PaceFired: false);
                 continue;
             }
 
@@ -488,6 +490,7 @@ internal sealed class UsageManager : IDisposable
             bool nearFired = prev.NearFired;
             bool reachedFired = prev.ReachedFired;
             bool autoFired = prev.AutoResetFired;
+            bool paceFired = prev.PaceFired;
 
             if (windowReset)
             {
@@ -496,6 +499,7 @@ internal sealed class UsageManager : IDisposable
                 nearFired = false;
                 reachedFired = false;
                 autoFired = false;
+                paceFired = false;
             }
 
             if (used >= 99.5)
@@ -513,14 +517,22 @@ internal sealed class UsageManager : IDisposable
                     triggerAutoConsume = true;
                 }
             }
-            else if (used >= threshold && !nearFired)
+            else if (w.RunsOutAt is not null && !paceFired)
+            {
+                paceFired = true;
+                if (settings.AlertPace)
+                    alerts.Add(new UsageAlert(snap.Key, snap.Name, w.Id, w.Label, UsageAlertKind.RunsOut, used, w.ResetsAt,
+                        CustomStatus: Formatters.FormatRunsOut(w, DateTimeOffset.UtcNow)));
+            }
+
+            if (used < 99.5 && used >= threshold && !nearFired)
             {
                 nearFired = true;
                 if (settings.AlertNearLimit)
                     alerts.Add(new UsageAlert(snap.Key, snap.Name, w.Id, w.Label, UsageAlertKind.NearLimit, used, w.ResetsAt));
             }
 
-            _alertTrack[trackKey] = new WindowAlertTrack(used, w.ResetsAt, nearFired, reachedFired, autoFired);
+            _alertTrack[trackKey] = new WindowAlertTrack(used, w.ResetsAt, nearFired, reachedFired, autoFired, paceFired);
         }
 
         if (triggerAutoConsume && !autoConsumeKeys.Contains(snap.Key, StringComparer.OrdinalIgnoreCase))
