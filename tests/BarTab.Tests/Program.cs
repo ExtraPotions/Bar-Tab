@@ -386,6 +386,27 @@ Test("Pace: stale readings carry no projection", () =>
     Assert(Formatters.FormatRunsOut(snap.Windows[0], now)!.StartsWith("Runs out "), "fresh window formats");
 });
 
+// ---- Diagnostics ----
+
+Test("Diagnostics: reports version, failures, windows and pace without API keys", () =>
+{
+    var snaps = new List<ProviderSnapshot>
+    {
+        new("claude", ProviderKind.Claude, "Claude", "Ultra", "CLI", new[]
+        {
+            new QuotaWindow("weekly", "Weekly", 60, now.AddDays(3), RunsOutAt: now.AddDays(1)),
+        }, null, now.AddMinutes(-2)),
+        new ProviderSnapshot("cursor", ProviderKind.Cursor, "Cursor", null, "Local session", Array.Empty<QuotaWindow>(), null, null)
+            .WithFailureKeepingReading(ProviderFailureKind.NotSignedIn, "Not signed in"),
+    };
+    string text = Diagnostics.Build(snaps, new Settings(), null, now);
+    Assert(text.StartsWith($"Bar Tab {UpdateChecker.CurrentVersionString}"), "version line first");
+    Assert(text.Contains("Claude [Ultra] (CLI), checked 2m ago"), "provider line");
+    Assert(text.Contains("Weekly: 60% used, resets") && text.Contains("runs out"), "window with pace");
+    Assert(text.Contains("Failed: NotSignedIn - Not signed in"), "failure line");
+    Assert(!text.Contains("key", StringComparison.OrdinalIgnoreCase), "no key material or key labels");
+});
+
 Console.WriteLine();
 Console.WriteLine($"Unit tests complete: {passed} passed, {failed} failed.");
 return failed > 0 ? 1 : 0;

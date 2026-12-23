@@ -26,7 +26,8 @@ internal sealed record FlyoutState(
     DateTimeOffset Now,
     string? ConfirmResetKey = null,
     Func<string, bool>? IsConsumingReset = null,
-    Func<string, bool>? HasApiKey = null);
+    Func<string, bool>? HasApiKey = null,
+    bool DiagnosticsCopied = false);
 
 internal sealed class FlyoutPanel : Win32Window
 {
@@ -781,10 +782,14 @@ internal sealed class FlyoutPanel : Win32Window
             y += 8 * s;
 
             g.DrawString($"Bar Tab v{UpdateChecker.CurrentVersionString}", regular11, mutedBrush,
-                new RectangleF(pad, y, 160 * s, 26 * s), fmtLeft);
+                new RectangleF(pad, y, innerW - 192 * s, 26 * s), fmtLeft);
             var quitBtn = new Rectangle(pad + innerW - (int)(62 * s), (int)y, (int)(62 * s), (int)(26 * s));
             DrawButton(g, quitBtn, "Quit", semibold11, hoverFill, fg, border, hoverKey == "quit", s);
             AddClippedHit(hits, bodyClip, quitBtn, "quit");
+            var diagBtn = new Rectangle(quitBtn.Left - (int)(6 * s) - (int)(118 * s), (int)y, (int)(118 * s), (int)(26 * s));
+            DrawButton(g, diagBtn, state.DiagnosticsCopied ? "Copied" : "Copy diagnostics", semibold11, hoverFill, fg, border,
+                hoverKey == "diagnostics", s);
+            AddClippedHit(hits, bodyClip, diagBtn, "diagnostics");
             y += 28 * s;
         }
         else if (state.Tab == FlyoutTab.SettingsProviders)

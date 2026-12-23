@@ -40,7 +40,7 @@ Turned-off providers are never run or read, and turning one off drops its in-mem
 
 Open Settings from the gear button in the flyout (`Ctrl+,`):
 
-- **General:** Left or Used display, Short or Detailed countdowns, banked resets, allow using banked resets, Style (`Ring`, `Number`, `Percentage`, `Bar`), Layout (`Side by side`, `Stacked`), Taskbar strip toggle, optional System tray icon toggle, Start with Windows, daily GitHub update check, T3 Code source, and multi-account Codex. The flyout follows Windows' Dark/Light theme, Transparency effects (Windows 11 Acrylic), and accent color automatically.
+- **General:** Left or Used display, Short or Detailed countdowns, banked resets, allow using banked resets, Style (`Ring`, `Number`, `Percentage`, `Bar`), Layout (`Side by side`, `Stacked`), Taskbar strip toggle, optional System tray icon toggle, Start with Windows, daily GitHub update check, T3 Code source, multi-account Codex, and **Copy diagnostics**, which copies each provider's status, failures and limits to the clipboard for a bug report. The flyout follows Windows' Dark/Light theme, Transparency effects (Windows 11 Acrylic), and accent color automatically.
 - **Providers:** reorder cards, turn each provider on or off, set DPAPI-encrypted API keys for key-based providers, and pick a specific taskbar bucket per provider (or leave on **Auto** for the tightest limit, or the one on pace to run out first when the tightest still has 10% or more left). Also reachable under **Taskbar bucket** in the right-click menu.
 - **Alerts:** optional background refresh (5, 10, 15, or 30 min) with Fluent alert banners near a chosen threshold, at 100%, on reset, when a limit goes on pace to run out before it resets, and optional **Auto-use reset at 100%** for banked resets. Pauses automatically while the PC is locked or displays are off.
 
@@ -91,7 +91,7 @@ gh attestation verify BarTab.exe --repo ExtraPotions/Bar-Tab
 - Only your preferences are saved in `%APPDATA%\BarTab\settings.json`.
 - Optional API keys for key-based providers are encrypted per Windows user account with Windows DPAPI in `%APPDATA%\BarTab\keys.dat`, never logged, and wiped from memory after use.
 - Cursor's local SQLite state is opened strictly read-only (`mode=ro`) and decrypted tokens are wiped from memory immediately after use.
-- Bar Tab sends no telemetry and runs no server of its own. The optional daily update check queries `api.github.com` with no tokens or user data and can be turned off in Settings.
+- **Copy diagnostics** builds its report from memory and puts it only on the clipboard. It never includes API keys or tokens. and runs no server of its own. The optional daily update check queries `api.github.com` with no tokens or user data and can be turned off in Settings.
 
 ## License
 

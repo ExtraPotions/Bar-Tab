@@ -40,6 +40,7 @@ internal sealed class Controller : Win32Window, IDisposable
     private List<Taskbar> _taskbars = new();
     private UpdateInfo? _update;
     private string? _confirmResetKey;
+    private bool _diagnosticsCopied;
 
     private bool Paused => _locked || _displayOff;
 
@@ -104,7 +105,8 @@ internal sealed class Controller : Win32Window, IDisposable
         DateTimeOffset.UtcNow,
         _confirmResetKey,
         _usage.IsConsuming,
-        KeyStore.HasKey);
+        KeyStore.HasKey,
+        _diagnosticsCopied);
 
     public void ToggleFlyoutFromStrip(IntPtr stripHwnd, IntPtr taskbarHwnd)
     {
@@ -177,6 +179,7 @@ internal sealed class Controller : Win32Window, IDisposable
     private void OnFlyoutClosed()
     {
         _confirmResetKey = null;
+        _diagnosticsCopied = false;
         if (Handle != IntPtr.Zero) Native.KillTimer(Handle, (UIntPtr)TimerOpenRefresh);
         if (!_settings.BackgroundRefresh)
             _usage.CancelAllInFlight();
@@ -200,8 +203,14 @@ internal sealed class Controller : Win32Window, IDisposable
             case "update":
                 if (_update is not null) OpenUrl(_update.ReleaseUrl);
                 return;
+            case "diagnostics":
+                _diagnosticsCopied = Clipboard.SetText(Handle,
+                    Diagnostics.Build(_snapshots, _settings, _usage.T3Error, DateTimeOffset.UtcNow));
+                if (_flyout.IsVisible) _flyout.UpdateState(BuildFlyoutState(), _light);
+                return;
             case "tab":
                 _confirmResetKey = null;
+                _diagnosticsCopied = false;
                 _flyout.CurrentTab = arg switch
                 {
                     "general" => FlyoutTab.SettingsGeneral,
