@@ -83,19 +83,26 @@ internal static class Formatters
         if (w.IsUnused || w.ResetsAt is not DateTimeOffset resetsAt) return null;
         if (resetsAt <= DateTimeOffset.FromUnixTimeSeconds(86400)) return null;
 
-        var local = resetsAt.ToLocalTime();
+        string countdown = FormatCountdown(resetsAt, now, style);
+        return $"Resets {FormatWhen(resetsAt, now)} · {countdown}";
+    }
+
+    // "Runs out Thu 3:10 PM" when the window is on pace to run out before it resets.
+    public static string? FormatRunsOut(QuotaWindow w, DateTimeOffset now, bool compact = false)
+    {
+        if (w.RunsOutAt is not DateTimeOffset at) return null;
+        string when = at <= now ? "now" : FormatWhen(at, now);
+        return compact ? $"Out {when}" : $"Runs out {when}";
+    }
+
+    private static string FormatWhen(DateTimeOffset at, DateTimeOffset now)
+    {
+        var local = at.ToLocalTime();
         var localNow = now.ToLocalTime();
         string clock = FormatClock(local);
-        string when;
-        if (local.Date == localNow.Date)
-            when = clock;
-        else if (local.Date == localNow.Date.AddDays(1))
-            when = $"Tomorrow {clock}";
-        else
-            when = $"{DayAbbrev(local.DayOfWeek)} {clock}";
-
-        string countdown = FormatCountdown(resetsAt, now, style);
-        return $"Resets {when} · {countdown}";
+        if (local.Date == localNow.Date) return clock;
+        if (local.Date == localNow.Date.AddDays(1)) return $"Tomorrow {clock}";
+        return $"{DayAbbrev(local.DayOfWeek)} {clock}";
     }
 
     public static string FormatAge(DateTimeOffset? checkedAt, DateTimeOffset now)

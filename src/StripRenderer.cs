@@ -163,7 +163,9 @@ internal static class StripRenderer
         double val = c.Magnitude == DisplayMagnitude.Left ? chosen.PercentLeft : chosen.ClampedUsed;
         int rounded = (int)Math.Round(Math.Clamp(val, 0, 100));
         string label = style == TaskbarStyle.Number ? $"{rounded}" : $"{rounded}%";
-        Color col = DrawingUtils.RemainingLevelColor(chosen.PercentLeft, c.Light);
+        // A window on pace to run out before it resets shows at least the warning colour.
+        double level = chosen.RunsOutAt is null ? chosen.PercentLeft : Math.Min(chosen.PercentLeft, 50);
+        Color col = DrawingUtils.RemainingLevelColor(level, c.Light);
         if (p.IsStale) col = Color.FromArgb(155, col);
         return (val, col, label, muted);
     }

@@ -527,6 +527,8 @@ internal sealed class Controller : Win32Window, IDisposable
         {
             string pct = Formatters.FormatWindowPercent(w, _settings.Magnitude);
             string? reset = Formatters.FormatResetLine(w, now, _settings.Countdown);
+            if (reset is not null && !snap.IsStale && Formatters.FormatRunsOut(w, now) is string runsOut)
+                reset = $"{reset} · {runsOut}";
             lines.Add(reset is not null ? $"{w.Label}: {pct} ({reset})" : $"{w.Label}: {pct}");
         }
         return lines;

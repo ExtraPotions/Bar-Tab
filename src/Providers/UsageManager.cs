@@ -17,6 +17,7 @@ internal sealed class UsageManager : IDisposable
     private readonly Dictionary<string, CancellationTokenSource> _inFlight = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WindowAlertTrack> _alertTrack = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _consuming = new(StringComparer.OrdinalIgnoreCase);
+    private readonly PaceTracker _pace = new();
     private CancellationTokenSource? _t3InFlight;
     private string? _t3Error;
     private bool _disposed;
@@ -131,6 +132,7 @@ internal sealed class UsageManager : IDisposable
         {
             _inFlight.Remove(key, out toCancel);
             _snapshots.Remove(key);
+            _pace.Drop(key);
             foreach (string ak in _alertTrack.Keys.Where(k => k.StartsWith(key + "|", StringComparison.OrdinalIgnoreCase)).ToList())
                 _alertTrack.Remove(ak);
         }
@@ -284,8 +286,9 @@ internal sealed class UsageManager : IDisposable
                             {
                                 if (!settings.IsEnabled(snap.Key)) continue;
                                 coveredKeys.Add(snap.Key);
-                                _snapshots[snap.Key] = snap;
-                                if (allowAlerts) EvaluateAlertsLocked(snap, settings, alerts, autoConsumeKeys);
+                                var paced = WithPaceLocked(snap);
+                                _snapshots[snap.Key] = paced;
+                                if (allowAlerts) EvaluateAlertsLocked(paced, settings, alerts, autoConsumeKeys);
                             }
                             foreach (string k in _snapshots.Keys.ToList())
                                 if (_snapshots[k].IsRefreshing && coveredKeys.Contains(k))
@@ -412,9 +415,10 @@ internal sealed class UsageManager : IDisposable
             lock (_gate)
             {
                 if (!settings.IsEnabled(key)) return;
-                _snapshots[key] = fresh with { IsRefreshing = false };
-                if (allowAlerts && fresh.HasValidReading && !fresh.IsStale)
-                    EvaluateAlertsLocked(fresh, settings, alerts, autoConsumeKeys);
+                var paced = WithPaceLocked(fresh) with { IsRefreshing = false };
+                _snapshots[key] = paced;
+                if (allowAlerts && paced.HasValidReading && !paced.IsStale)
+                    EvaluateAlertsLocked(paced, settings, alerts, autoConsumeKeys);
             }
             Changed?.Invoke();
             foreach (var a in alerts) AlertTriggered?.Invoke(a);
@@ -440,6 +444,16 @@ internal sealed class UsageManager : IDisposable
             }
             cts.Dispose();
         }
+    }
+
+    // Fresh readings feed the pace tracker; stale or failed readings carry no projection.
+    private ProviderSnapshot WithPaceLocked(ProviderSnapshot snap)
+    {
+        if (!snap.HasValidReading) return snap;
+        if (snap.IsStale)
+            return snap with { Windows = snap.Windows.Select(w => w with { RunsOutAt = null }).ToList() };
+        var at = snap.CheckedAt ?? DateTimeOffset.UtcNow;
+        return snap with { Windows = snap.Windows.Select(w => w with { RunsOutAt = _pace.Observe(snap.Key, w, at) }).ToList() };
     }
 
     private void EvaluateAlertsLocked(ProviderSnapshot snap, Settings settings, List<UsageAlert> alerts, List<string> autoConsumeKeys)

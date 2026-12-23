@@ -618,6 +618,15 @@ internal sealed class FlyoutPanel : Win32Window
                         {
                             cy += 3 * s;
                             g.DrawString(resetLine, regular11, mutedBrush, new RectangleF(cx, cy, cw, 13 * s), fmtLeft);
+                            if (!snap.IsStale && Formatters.FormatRunsOut(win, state.Now) is string runsOut)
+                            {
+                                float gap = 8 * s;
+                                float resetW = g.MeasureString(resetLine, regular11, PointF.Empty, fmtLeft).Width;
+                                if (resetW + gap + g.MeasureString(runsOut, regular11, PointF.Empty, fmtRight).Width > cw)
+                                    runsOut = Formatters.FormatRunsOut(win, state.Now, compact: true)!;
+                                using var outBrush = new SolidBrush(DrawingUtils.RemainingLevelColor(Math.Min(win.PercentLeft, 50), light));
+                                g.DrawString(runsOut, regular11, outBrush, new RectangleF(cx + resetW + gap, cy, cw - resetW - gap, 13 * s), fmtRight);
+                            }
                             cy += 13 * s;
                         }
                         if (wi < snap.Windows.Count - 1) cy += 10 * s;

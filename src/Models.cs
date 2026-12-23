@@ -63,7 +63,8 @@ internal sealed record QuotaWindow(
     string Label,
     double UsedPercent,
     DateTimeOffset? ResetsAt,
-    bool IsUnused = false)
+    bool IsUnused = false,
+    DateTimeOffset? RunsOutAt = null)
 {
     public double ClampedUsed => Math.Clamp(UsedPercent, 0, 100);
     public double PercentLeft => Math.Clamp(100.0 - UsedPercent, 0, 100);
@@ -93,12 +94,19 @@ internal sealed record ProviderSnapshot(
 {
     public bool HasValidReading => Windows.Count > 0;
 
-    // The tightest (highest-used / lowest-remaining) window, used as the default ("Auto")
-    // for the compact taskbar tile. The flyout and hover tooltip always show every window separately.
-    public QuotaWindow? MostConstrainedWindow =>
-        Windows.Count == 0
-            ? null
-            : Windows.OrderByDescending(w => w.ClampedUsed).First();
+    // The default ("Auto") window for the compact taskbar tile: the tightest (lowest-remaining) window,
+    // unless it still has room and another window is on pace to run out before it resets; then the one
+    // that runs out first. The flyout and hover tooltip always show every window separately.
+    public QuotaWindow? MostConstrainedWindow
+    {
+        get
+        {
+            if (Windows.Count == 0) return null;
+            var tightest = Windows.OrderByDescending(w => w.ClampedUsed).First();
+            if (tightest.PercentLeft < 10) return tightest;
+            return Windows.Where(w => w.RunsOutAt is not null).OrderBy(w => w.RunsOutAt).FirstOrDefault() ?? tightest;
+        }
+    }
 
     // Returns the user's pinned bucket for the taskbar tile, or falls back to MostConstrainedWindow.
     public QuotaWindow? DisplayWindow(string? selectedBucketId)
@@ -118,6 +126,7 @@ internal sealed record ProviderSnapshot(
         {
             return this with
             {
+                Windows = Windows.Select(w => w with { RunsOutAt = null }).ToList(),
                 FailureKind = kind,
                 FailureMessage = message,
                 IsStale = true,

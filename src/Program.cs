@@ -89,7 +89,7 @@ internal static class Program
                 new[]
                 {
                     new QuotaWindow("5h", "5-hour", 0, now.AddHours(4).AddMinutes(55)),
-                    new QuotaWindow("weekly", "Weekly", 51, now.AddDays(4).AddHours(4)),
+                    new QuotaWindow("weekly", "Weekly", 51, now.AddDays(4).AddHours(4), RunsOutAt: now.AddDays(2).AddHours(3)),
                 },
                 new BankedResets(1, now.AddDays(11), CanConsume: true), now.AddSeconds(-15)),
             new("copilot", ProviderKind.Copilot, "GitHub Copilot", "Pro", "gh CLI",

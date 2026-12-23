@@ -309,6 +309,83 @@ Test("Renderers: all 4 styles x 2 layouts and all 4 flyout tabs render cleanly",
     }
 });
 
+// ---- Pace ----
+
+Test("Pace: steady use projects a run-out time before reset", () =>
+{
+    var pace = new PaceTracker();
+    var reset = now.AddDays(3);
+    Assert(pace.Observe("claude", new QuotaWindow("w", "Weekly", 40, reset), now) is null, "one sample cannot project");
+    var outAt = pace.Observe("claude", new QuotaWindow("w", "Weekly", 50, reset), now.AddHours(2));
+    // 10 points in 2 hours = 5/hour; 50 left takes 10 hours.
+    AssertEqual(now.AddHours(12), outAt, "runs out");
+});
+
+Test("Pace: no projection without enough span, delta, reset time, or when reset comes first", () =>
+{
+    var reset = now.AddDays(3);
+    var tooSoon = new PaceTracker();
+    tooSoon.Observe("x", new QuotaWindow("w", "W", 40, reset), now);
+    Assert(tooSoon.Observe("x", new QuotaWindow("w", "W", 50, reset), now.AddMinutes(10)) is null, "span under 30 minutes");
+
+    var oneTick = new PaceTracker();
+    oneTick.Observe("x", new QuotaWindow("w", "W", 40, reset), now);
+    Assert(oneTick.Observe("x", new QuotaWindow("w", "W", 41, reset), now.AddHours(1)) is null, "one-point change is noise");
+
+    var noReset = new PaceTracker();
+    noReset.Observe("x", new QuotaWindow("w", "W", 40, null), now);
+    Assert(noReset.Observe("x", new QuotaWindow("w", "W", 60, null), now.AddHours(1)) is null, "unknown reset time");
+
+    var slow = new PaceTracker();
+    slow.Observe("x", new QuotaWindow("w", "W", 40, now.AddHours(5)), now);
+    Assert(slow.Observe("x", new QuotaWindow("w", "W", 45, now.AddHours(5)), now.AddHours(1)) is null, "resets before running out");
+});
+
+Test("Pace: a window reset clears samples, and dropping a provider forgets it", () =>
+{
+    var pace = new PaceTracker();
+    pace.Observe("x", new QuotaWindow("w", "W", 80, now.AddHours(3)), now);
+    var afterReset = pace.Observe("x", new QuotaWindow("w", "W", 5, now.AddHours(8)), now.AddHours(4));
+    Assert(afterReset is null, "fresh window has no pace yet");
+
+    pace.Observe("y", new QuotaWindow("w", "W", 10, now.AddDays(2)), now);
+    pace.Drop("y");
+    Assert(pace.Observe("y", new QuotaWindow("w", "W", 30, now.AddDays(2)), now.AddHours(2)) is null, "dropped samples are gone");
+});
+
+Test("Auto bucket: nearly exhausted window wins over a projection; otherwise earliest run-out wins", () =>
+{
+    var reset = now.AddDays(3);
+    // Antigravity, 2026-12-15: Gemini Weekly at 1.3% left must stay on the strip.
+    var agy = new ProviderSnapshot("antigravity", ProviderKind.Antigravity, "Antigravity", null, "CLI", new[]
+    {
+        new QuotaWindow("gemini-5h", "Gemini 5-hour", 0, now.AddHours(4), RunsOutAt: now.AddHours(2)),
+        new QuotaWindow("gemini-weekly", "Gemini Weekly", 98.7, reset),
+    }, null, now);
+    AssertEqual("gemini-weekly", agy.MostConstrainedWindow?.Id);
+
+    var claude = new ProviderSnapshot("claude", ProviderKind.Claude, "Claude", null, "CLI", new[]
+    {
+        new QuotaWindow("weekly", "Weekly", 60, reset, RunsOutAt: now.AddDays(1)),
+        new QuotaWindow("fable", "Weekly · Fable", 70, reset),
+    }, null, now);
+    AssertEqual("weekly", claude.MostConstrainedWindow?.Id, "the window that runs out first");
+
+    var noPace = claude with { Windows = claude.Windows.Select(w => w with { RunsOutAt = null }).ToList() };
+    AssertEqual("fable", noPace.MostConstrainedWindow?.Id, "no pace data keeps the tightest window");
+});
+
+Test("Pace: stale readings carry no projection", () =>
+{
+    var snap = new ProviderSnapshot("claude", ProviderKind.Claude, "Claude", null, "CLI", new[]
+    {
+        new QuotaWindow("weekly", "Weekly", 60, now.AddDays(3), RunsOutAt: now.AddDays(1)),
+    }, null, now);
+    var stale = snap.WithFailureKeepingReading(ProviderFailureKind.Offline, "Offline");
+    Assert(stale.Windows[0].RunsOutAt is null, "stale window keeps no run-out time");
+    Assert(Formatters.FormatRunsOut(snap.Windows[0], now)!.StartsWith("Runs out "), "fresh window formats");
+});
+
 Console.WriteLine();
 Console.WriteLine($"Unit tests complete: {passed} passed, {failed} failed.");
 return failed > 0 ? 1 : 0;

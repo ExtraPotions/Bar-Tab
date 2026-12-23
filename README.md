@@ -7,7 +7,7 @@ AI usage limits and reset timers, right on the Windows 11 taskbar. Each enabled 
 <img src="assets/taskbar.png" width="460" alt="Bar Tab on the Windows 11 taskbar, hovering Claude">
 
 - **Hover** a provider on the taskbar to see every separate limit and reset time.
-- **Click** to open the Windows 11 Acrylic flyout panel with separate bars for each window (five-hour, weekly, per-model), local reset times, countdowns, and banked reset credits.
+- **Click** to open the Windows 11 Acrylic flyout panel with separate bars for each window (five-hour, weekly, per-model), local reset times, countdowns, banked reset credits, and a **Runs out** time when a limit is on pace to run out before it resets.
 - **Drag** tiles on the taskbar (side by side or across stacked rows) or use **Settings → Providers** to reorder.
 - **Right-click** for quick actions, Style, Layout, per-provider Taskbar bucket, monitor selection, optional system tray icon, and Start with Windows.
 
@@ -41,7 +41,7 @@ Turned-off providers are never run or read, and turning one off drops its in-mem
 Open Settings from the gear button in the flyout (`Ctrl+,`):
 
 - **General:** Left or Used display, Short or Detailed countdowns, banked resets, allow using banked resets, Style (`Ring`, `Number`, `Percentage`, `Bar`), Layout (`Side by side`, `Stacked`), Taskbar strip toggle, optional System tray icon toggle, Start with Windows, daily GitHub update check, T3 Code source, and multi-account Codex. The flyout follows Windows' Dark/Light theme, Transparency effects (Windows 11 Acrylic), and accent color automatically.
-- **Providers:** reorder cards, turn each provider on or off, set DPAPI-encrypted API keys for key-based providers, and pick a specific taskbar bucket per provider (or leave on **Auto** for the tightest limit). Also reachable under **Taskbar bucket** in the right-click menu.
+- **Providers:** reorder cards, turn each provider on or off, set DPAPI-encrypted API keys for key-based providers, and pick a specific taskbar bucket per provider (or leave on **Auto** for the tightest limit, or the one on pace to run out first when the tightest still has 10% or more left). Also reachable under **Taskbar bucket** in the right-click menu.
 - **Alerts:** optional background refresh (5, 10, 15, or 30 min) with Fluent alert banners near a chosen threshold, at 100%, on reset, and optional **Auto-use reset at 100%** for banked resets. Pauses automatically while the PC is locked or displays are off.
 
 ## Requirements
@@ -87,7 +87,7 @@ gh attestation verify BarTab.exe --repo ExtraPotions/Bar-Tab
 
 ## Privacy and credentials
 
-- Usage readings stay in memory only and are never written to disk.
+- Usage readings, including the recent readings used to work out the pace of use, stay in memory only and are never written to disk.
 - Only your preferences are saved in `%APPDATA%\BarTab\settings.json`.
 - Optional API keys for key-based providers are encrypted per Windows user account with Windows DPAPI in `%APPDATA%\BarTab\keys.dat`, never logged, and wiped from memory after use.
 - Cursor's local SQLite state is opened strictly read-only (`mode=ro`) and decrypted tokens are wiped from memory immediately after use.
