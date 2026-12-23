@@ -23,7 +23,14 @@ internal static class Program
         }
 
         using var mutex = new Mutex(true, @"Local\ExtraPotions.BarTab", out bool first);
+        if (!first && args.Length > 0 && args[0] == Updater.AfterUpdateArg)
+        {
+            // Started by an update: wait for the previous copy to exit and release the mutex.
+            try { first = mutex.WaitOne(20000); }
+            catch (AbandonedMutexException) { first = true; }
+        }
         if (!first) return 0;
+        Updater.CleanupOld();
 
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log($"fatal: {e.ExceptionObject}");
         using var app = new Controller();

@@ -4,7 +4,7 @@ using System.Text;
 
 namespace BarTab;
 
-internal sealed record NativeHttpResponse(int StatusCode, string Body, bool TimedOut, bool NetworkError)
+internal sealed record NativeHttpResponse(int StatusCode, string Body, bool TimedOut, bool NetworkError, byte[]? Bytes = null)
 {
     public bool IsSuccess => !TimedOut && !NetworkError && StatusCode >= 200 && StatusCode < 300;
 }
@@ -39,6 +39,14 @@ internal static class NativeHttp
         return Task.Run(() => SendSync(method, url, bearerToken, bodyJson, extraHeaders, timeoutMs, ct), ct);
     }
 
+    // Downloads a binary file over HTTPS, following redirects, up to maxBytes.
+    public static Task<NativeHttpResponse> GetBytesAsync(string url, int maxBytes, int timeoutMs = 60000, CancellationToken ct = default)
+    {
+        if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return Task.FromResult(new NativeHttpResponse(0, "", false, true));
+        return Task.Run(() => SendSync("GET", url, null, null, null, timeoutMs, ct, maxBytes), ct);
+    }
+
     private static NativeHttpResponse SendSync(
         string method,
         string url,
@@ -46,7 +54,8 @@ internal static class NativeHttp
         string? bodyJson,
         IReadOnlyDictionary<string, string>? extraHeaders,
         int timeoutMs,
-        CancellationToken ct)
+        CancellationToken ct,
+        int binaryMaxBytes = 0)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
             return new NativeHttpResponse(0, "", false, true);
@@ -116,8 +125,12 @@ internal static class NativeHttp
                 if (!WinHttpReadData(request, buf, toRead, out uint read) || read == 0)
                     break;
                 ms.Write(buf, 0, (int)read);
+                if (binaryMaxBytes > 0 && ms.Length > binaryMaxBytes)
+                    return new NativeHttpResponse((int)statusCode, "", false, true);
             }
 
+            if (binaryMaxBytes > 0)
+                return new NativeHttpResponse((int)statusCode, "", false, ct.IsCancellationRequested, ms.ToArray());
             string body = Encoding.UTF8.GetString(ms.ToArray());
             return new NativeHttpResponse((int)statusCode, body, false, false);
         }

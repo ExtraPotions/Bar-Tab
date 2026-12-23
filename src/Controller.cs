@@ -41,6 +41,7 @@ internal sealed class Controller : Win32Window, IDisposable
     private UpdateInfo? _update;
     private string? _confirmResetKey;
     private bool _diagnosticsCopied;
+    private bool _updating;
 
     private bool Paused => _locked || _displayOff;
 
@@ -106,7 +107,8 @@ internal sealed class Controller : Win32Window, IDisposable
         _confirmResetKey,
         _usage.IsConsuming,
         KeyStore.HasKey,
-        _diagnosticsCopied);
+        _diagnosticsCopied,
+        _updating);
 
     public void ToggleFlyoutFromStrip(IntPtr stripHwnd, IntPtr taskbarHwnd)
     {
@@ -201,7 +203,15 @@ internal sealed class Controller : Win32Window, IDisposable
                 _ = _usage.RefreshAllAsync(_settings, force: true, allowAlerts: true);
                 return;
             case "update":
-                if (_update is not null) OpenUrl(_update.ReleaseUrl);
+                if (_update is null || _updating) return;
+                if (_update.AssetUrl is null || _update.Sha256 is null)
+                {
+                    OpenUrl(_update.ReleaseUrl);
+                    return;
+                }
+                _updating = true;
+                if (_flyout.IsVisible) _flyout.UpdateState(BuildFlyoutState(), _light);
+                _ = ApplyUpdateAsync(_update);
                 return;
             case "diagnostics":
                 _diagnosticsCopied = Clipboard.SetText(Handle,
@@ -469,6 +479,24 @@ internal sealed class Controller : Win32Window, IDisposable
         _ui.Post(_ =>
         {
             _update = info;
+            if (_flyout.IsVisible) _flyout.UpdateState(BuildFlyoutState(), _light);
+        }, null);
+    }
+
+    private async Task ApplyUpdateAsync(UpdateInfo info)
+    {
+        string? exe = await Updater.DownloadAndSwapAsync(info, CancellationToken.None).ConfigureAwait(false);
+        _ui.Post(_ =>
+        {
+            _updating = false;
+            if (exe is not null && Updater.StartNewCopy(exe))
+            {
+                _flyout.Hide();
+                Program.Log($"exit: update to {info.LatestVersion}");
+                Native.PostQuitMessage(0);
+                return;
+            }
+            if (exe is null) OpenUrl(info.ReleaseUrl);
             if (_flyout.IsVisible) _flyout.UpdateState(BuildFlyoutState(), _light);
         }, null);
     }

@@ -27,7 +27,8 @@ internal sealed record FlyoutState(
     string? ConfirmResetKey = null,
     Func<string, bool>? IsConsumingReset = null,
     Func<string, bool>? HasApiKey = null,
-    bool DiagnosticsCopied = false);
+    bool DiagnosticsCopied = false,
+    bool Updating = false);
 
 internal sealed class FlyoutPanel : Win32Window
 {
@@ -357,9 +358,9 @@ internal sealed class FlyoutPanel : Win32Window
 
             if (state.Update is not null)
             {
-                int updW = (int)MathF.Round(62f * scale);
+                int updW = (int)MathF.Round((state.Updating ? 84f : 62f) * scale);
                 var updRect = new Rectangle(rightX - updW, btnY, updW, btnSz);
-                DrawButton(g, updRect, "Update", semibold11, accent, light ? Color.White : Color.FromArgb(18, 18, 18),
+                DrawButton(g, updRect, state.Updating ? "Updating..." : "Update", semibold11, accent, light ? Color.White : Color.FromArgb(18, 18, 18),
                     accent, hoverKey == "update", scale, solidAccent: true);
                 hits.Add(new FlyoutHit(updRect, "update"));
             }

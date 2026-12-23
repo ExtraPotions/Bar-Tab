@@ -407,6 +407,57 @@ Test("Diagnostics: reports version, failures, windows and pace without API keys"
     Assert(!text.Contains("key", StringComparison.OrdinalIgnoreCase), "no key material or key labels");
 });
 
+// ---- Updater ----
+
+Test("Updater: SHA-256 matches the standard test vector", () =>
+{
+    AssertEqual("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        NativeCrypto.Sha256Hex("abc"u8.ToArray()), "sha256(abc)");
+});
+
+Test("Updater: takes the exe asset only from this repo's releases with a sha256 digest", () =>
+{
+    string sha = new string('a', 64);
+    string Json(string url, string digest) =>
+        $$"""{"assets":[{"name":"notes.txt","browser_download_url":"https://example.com/x","digest":"sha256:{{sha}}"},{"name":"BarTab.exe","browser_download_url":"{{url}}","digest":"{{digest}}"}]}""";
+
+    using (var ok = JsonDocument.Parse(Json("https://github.com/ExtraPotions/Bar-Tab/releases/download/v9.9.9/BarTab.exe", $"sha256:{sha}")))
+        AssertEqual(("https://github.com/ExtraPotions/Bar-Tab/releases/download/v9.9.9/BarTab.exe", sha), UpdateChecker.ReadExeAsset(ok.RootElement));
+    using (var other = JsonDocument.Parse(Json("https://example.com/BarTab.exe", $"sha256:{sha}")))
+        AssertEqual(((string?)null, (string?)null), UpdateChecker.ReadExeAsset(other.RootElement), "foreign host");
+    using (var noDigest = JsonDocument.Parse(Json("https://github.com/ExtraPotions/Bar-Tab/releases/download/v9.9.9/BarTab.exe", "")))
+        AssertEqual(((string?)null, (string?)null), UpdateChecker.ReadExeAsset(noDigest.RootElement), "missing digest");
+});
+
+Test("Updater: rejects data that is not an exe or does not match the digest", () =>
+{
+    var data = new byte[1_200_000];
+    data[0] = (byte)'M'; data[1] = (byte)'Z';
+    string sha = NativeCrypto.Sha256Hex(data)!;
+    Assert(Updater.IsValidExe(data, sha), "matching exe");
+    Assert(!Updater.IsValidExe(data, new string('0', 64)), "wrong digest");
+    var notExe = (byte[])data.Clone(); notExe[0] = 0;
+    Assert(!Updater.IsValidExe(notExe, NativeCrypto.Sha256Hex(notExe)!), "missing MZ header");
+    Assert(!Updater.IsValidExe(new byte[] { (byte)'M', (byte)'Z' }, NativeCrypto.Sha256Hex(new byte[] { (byte)'M', (byte)'Z' })!), "too small");
+});
+
+// Opt-in: downloads the published v1.0.2 asset (follows GitHub's redirect) and checks it. Nothing is installed.
+if (Environment.GetEnvironmentVariable("BARTAB_NETWORK_TESTS") == "1")
+{
+    Test("Updater (network): v1.0.2 asset downloads and matches its published digest", () =>
+    {
+        var resp = NativeHttp.SendAsync("GET", "https://api.github.com/repos/ExtraPotions/Bar-Tab/releases/tags/v1.0.2",
+            extraHeaders: new Dictionary<string, string> { ["Accept"] = "application/vnd.github+json" }).GetAwaiter().GetResult();
+        Assert(resp.IsSuccess, $"release lookup failed: {resp.StatusCode}");
+        using var doc = JsonDocument.Parse(resp.Body);
+        var (url, sha) = UpdateChecker.ReadExeAsset(doc.RootElement);
+        AssertEqual("41b96652cef6572af361ccecdb20f0d7df86927f374284e7c8d33fbb3257cc87", sha, "published digest");
+        var bin = NativeHttp.GetBytesAsync(url!, 64 * 1024 * 1024).GetAwaiter().GetResult();
+        Assert(bin.IsSuccess && bin.Bytes is not null, $"download failed: {bin.StatusCode}");
+        Assert(Updater.IsValidExe(bin.Bytes!, sha!), "downloaded exe matches digest");
+    });
+}
+
 Console.WriteLine();
 Console.WriteLine($"Unit tests complete: {passed} passed, {failed} failed.");
 return failed > 0 ? 1 : 0;
