@@ -54,6 +54,18 @@ Test("Claude: parses seven_day, model_scoped, plan, and cedar_ember banked reset
     AssertEqual(false, snap.BankedResets.CanConsume);
 });
 
+Test("Claude: limits[] entries that repeat the named windows are not listed twice", () =>
+{
+    string stdout = """
+        {"type":"control_response","response":{"subtype":"success","request_id":"bartab-usage","response":{"rate_limits":{"five_hour":{"utilization":15,"utilization_precise":14.3},"seven_day":{"utilization":4,"utilization_precise":3.5},"model_scoped":[{"display_name":"Fable","utilization":0}],"limits":[{"kind":"session","percent":15,"scope":null},{"kind":"weekly_all","percent":4,"scope":null},{"kind":"weekly_scoped","percent":0,"scope":{"model":{"display_name":"Fable"}}},{"kind":"weekly_scoped","percent":7,"scope":{"model":null,"surface":"cowork"}}]}}}}
+        """;
+    var baseSnap = new ProviderSnapshot("claude", ProviderKind.Claude, "Claude", null, "CLI", Array.Empty<QuotaWindow>(), null, null);
+    var snap = ClaudeProvider.ParseOutput(baseSnap, stdout, "", now);
+
+    AssertEqual("5-hour, Weekly, Weekly · Fable, weekly_scoped", string.Join(", ", snap.Windows.Select(w => w.Label)));
+    AssertEqual(14.3, snap.Windows[0].UsedPercent);
+});
+
 Test("Claude: non-firstParty account reports NoSubscriptionQuotas", () =>
 {
     string stdout = """

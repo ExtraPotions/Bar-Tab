@@ -193,6 +193,10 @@ internal static class ClaudeProvider
                     {
                         "five_hour" => "5-hour",
                         "seven_day" => "Weekly",
+                        // Repeats of five_hour, seven_day and model_scoped; matching their labels drops them below.
+                        "session" => "5-hour",
+                        "weekly_all" => "Weekly",
+                        "weekly_scoped" when !string.IsNullOrWhiteSpace(modelName) => "Weekly",
                         _ => kindName,
                     };
                     string label = string.IsNullOrWhiteSpace(modelName) ? baseLabel : $"{baseLabel} · {modelName}";
