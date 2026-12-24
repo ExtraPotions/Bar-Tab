@@ -34,6 +34,10 @@ internal static class DrawingUtils
             int borderColor = light ? 0x00D8D8DC : 0x0046464C; // COLORREF (0x00BBGGRR)
             Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
 
+            // "Show accent color on title bars" would otherwise tint the top of the transparent header.
+            int captionColor = Native.DWMWA_COLOR_NONE;
+            Native.DwmSetWindowAttribute(hwnd, Native.DWMWA_CAPTION_COLOR, ref captionColor, sizeof(int));
+
             var margins = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
             Native.DwmExtendFrameIntoClientArea(hwnd, ref margins);
 
