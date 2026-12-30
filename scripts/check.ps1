@@ -172,7 +172,7 @@ Run-Check "forbidden-files" {
 # 3. Local path leak and attribution hygiene across tracked text files
 Run-Check "attribution-and-hygiene" {
     $errs = @()
-    $textExt = @('.cs', '.csproj', '.manifest', '.md', '.yml', '.yaml', '.json', '.txt', '.ps1', '.sh', '.svg')
+    $textExt = @('.cs', '.csproj', '.manifest', '.md', '.yml', '.yaml', '.json', '.txt', '.ps1', '.py', '.sh', '.svg')
     $selfScripts = @('scripts/check.ps1', '.githooks/pre-commit', '.githooks/commit-msg', '.githooks/pre-push')
 
     foreach ($rel in (Get-RepoTrackedFiles)) {
