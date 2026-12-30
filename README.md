@@ -48,7 +48,7 @@ Open Settings from the gear button in the flyout (`Ctrl+,`):
 
 - Windows 11 x64
 
-Bar Tab is a single native exe of about 3.7 MB; nothing else needs to be installed.
+Bar Tab is a single native exe of about 3.9 MB; nothing else needs to be installed.
 
 ## Install
 
