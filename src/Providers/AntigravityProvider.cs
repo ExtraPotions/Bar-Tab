@@ -11,7 +11,8 @@ internal static class AntigravityProvider
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         return ProcessHelper.FindExecutable(
             "agy.exe",
-            Path.Combine(local, "agy", "bin", "agy.exe"));
+            Path.Combine(local, "agy", "bin", "agy.exe"),
+            Path.Combine(local, "Microsoft", "WinGet", "Links", "agy.exe")); // winget's portable install
     }
 
     public static async Task<ProviderSnapshot> ReadAsync(ProviderSnapshot? previous, CancellationToken ct)
