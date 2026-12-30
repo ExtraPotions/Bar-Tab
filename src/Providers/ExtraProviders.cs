@@ -51,7 +51,10 @@ internal static class CopilotProvider
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
 
-            string? plan = NormalizePlan(GetString(root, "copilot_plan"));
+            // Copilot Free reports copilot_plan "individual" like Pro; only its SKU tells them apart.
+            string? plan = GetString(root, "access_type_sku") == "free_limited_copilot"
+                ? "Free"
+                : NormalizePlan(GetString(root, "copilot_plan"));
             DateTimeOffset? resetAt = ParseIso(GetString(root, "quota_reset_date_utc") ?? GetString(root, "quota_reset_date"));
 
             var windows = new List<QuotaWindow>();

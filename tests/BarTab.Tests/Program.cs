@@ -178,6 +178,19 @@ Test("Copilot: parses quota snapshots and skips has_quota=false / unlimited", ()
     AssertEqual(8.5, snap.Windows[0].UsedPercent);
 });
 
+Test("Copilot: a free_limited_copilot SKU is labelled Free although copilot_plan says individual", () =>
+{
+    string json = """
+        {
+          "access_type_sku": "free_limited_copilot",
+          "copilot_plan": "individual",
+          "quota_snapshots": {"chat": {"has_quota": true, "unlimited": false, "percent_remaining": 91.5}}
+        }
+        """;
+    var baseSnap = new ProviderSnapshot("copilot", ProviderKind.Copilot, "GitHub Copilot", null, "gh CLI", Array.Empty<QuotaWindow>(), null, null);
+    AssertEqual("Free", CopilotProvider.ParseOutput(baseSnap, json, now).Plan);
+});
+
 // ---- Models & Missing-Never-Means-Zero ----
 
 Test("ProviderSnapshot: failure preserves last valid reading marked stale", () =>
