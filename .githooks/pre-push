@@ -4,6 +4,7 @@ set -eu
 remote_name="${1:-origin}"
 expected_id="expDARE <5340947+ExtraPotions@users.noreply.github.com>"
 zero="0000000000000000000000000000000000000000"
+bot_id='\[bot\]|(^|[ -])bot <|^claude( (code|ai|opus|sonnet|haiku)[^<]*)? <|^(codex|copilot|chatgpt|gemini|cursor ?agent)|@(anthropic|openai|cursor)\.com>'
 repo_root=$(git rev-parse --show-toplevel)
 fail=0
 
@@ -38,13 +39,25 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     commits=$(git rev-list "$local_sha" 2>/dev/null || true)
   fi
 
+  # The branch's own commits are expDARE's. A commit that came in through a merge keeps its author, as long as that is a person.
+  own=$(git rev-list --first-parent "$local_sha")
   for sha in $commits; do
     author_id=$(git show -s --format='%an <%ae>' "$sha")
     committer_id=$(git show -s --format='%cn <%ce>' "$sha")
-    if [ "$author_id" != "$expected_id" ] || [ "$committer_id" != "$expected_id" ]; then
-      echo "pre-push: refusing $remote_ref — commit $sha has identity '$author_id' / '$committer_id' (expected '$expected_id')" >&2
-      fail=1
-    fi
+    case "$own" in
+      *"$sha"*)
+        if [ "$author_id" != "$expected_id" ] || [ "$committer_id" != "$expected_id" ]; then
+          echo "pre-push: refusing $remote_ref — commit $sha has identity '$author_id' / '$committer_id' (expected '$expected_id')" >&2
+          fail=1
+        fi
+        ;;
+      *)
+        if printf '%s\n' "$author_id" "$committer_id" | grep -Eiq "$bot_id"; then
+          echo "pre-push: refusing $remote_ref — merged commit $sha is by a bot ('$author_id' / '$committer_id')" >&2
+          fail=1
+        fi
+        ;;
+    esac
     tmp_msg=$(mktemp)
     git show -s --format='%B' "$sha" > "$tmp_msg"
     win_msg=$(cygpath -w "$tmp_msg" 2>/dev/null || printf '%s' "$tmp_msg")
