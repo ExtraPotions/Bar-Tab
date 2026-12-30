@@ -322,7 +322,10 @@ if (-not $SkipGit) {
         if (-not (Test-Path -LiteralPath (Join-Path $Root ".git"))) {
             return @("Not a git repository: $Root")
         }
-        if ($env:GITHUB_ACTIONS -ne "true") {
+        # The owner's identity is required on the owner's PCs (they carry the shared hooks) and in this repo's own CI.
+        # A contributor's clone keeps the contributor's identity.
+        $ownerPc = Test-Path -LiteralPath (Join-Path $HOME ".agents\hooks")
+        if ($ownerPc) {
             $userName = (& git -C $Root config user.name 2>$null | Out-String).Trim()
             $userEmail = (& git -C $Root config user.email 2>$null | Out-String).Trim()
             if ($userName -ne $ExpectedAuthor) { $errs += "git user.name is '$userName' (expected '$ExpectedAuthor')" }
@@ -340,10 +343,13 @@ if (-not $SkipGit) {
         $hasHead = ($LASTEXITCODE -eq 0)
         $ErrorActionPreference = $prevEap
         if ($hasHead) {
-            $authorId = (& git -C $Root show -s --format='%an <%ae>' HEAD 2>$null | Out-String).Trim()
-            $committerId = (& git -C $Root show -s --format='%cn <%ce>' HEAD 2>$null | Out-String).Trim()
-            if ($authorId -ne $ExpectedIdentity) { $errs += "HEAD author is '$authorId' (expected '$ExpectedIdentity')" }
-            if ($committerId -ne $ExpectedIdentity) { $errs += "HEAD committer is '$committerId' (expected '$ExpectedIdentity')" }
+            if ($ownerPc -or $env:GITHUB_REPOSITORY -eq "ExtraPotions/Bar-Tab") {
+                $authorId = (& git -C $Root show -s --format='%an <%ae>' HEAD 2>$null | Out-String).Trim()
+                $committerId = (& git -C $Root show -s --format='%cn <%ce>' HEAD 2>$null | Out-String).Trim()
+                if ($authorId -ne $ExpectedIdentity) { $errs += "HEAD author is '$authorId' (expected '$ExpectedIdentity')" }
+                # GitHub itself commits a merge that the owner makes on the website.
+                if ($committerId -notin $ExpectedIdentity, "GitHub <noreply@github.com>") { $errs += "HEAD committer is '$committerId' (expected '$ExpectedIdentity')" }
+            }
             $headMsg = (& git -C $Root show -s --format='%B' HEAD 2>$null | Out-String)
             foreach ($e in (Test-CommitMessageText $headMsg)) { $errs += "HEAD message: $e" }
         }
