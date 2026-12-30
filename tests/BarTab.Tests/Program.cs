@@ -143,31 +143,6 @@ Test("Antigravity: parses groups and hides epoch reset on unused bucket", () =>
     AssertEqual(85.0, snap.Windows[2].UsedPercent);
 });
 
-// ---- CursorProvider ----
-
-Test("Cursor: parses legacy billing cycle and merged weekly shapes", () =>
-{
-    var baseSnap = new ProviderSnapshot("cursor", ProviderKind.Cursor, "Cursor", null, "Local session", Array.Empty<QuotaWindow>(), null, null);
-
-    string usageLegacy = """{"billingCycleEnd":1797831747593,"planUsage":{"autoPercentUsed":12.5,"apiPercentUsed":44.0}}""";
-    string planLegacy = """{"isMerged":false,"planInfo":{"planName":"pro"}}""";
-    var s1 = CursorProvider.ParseResponses(baseSnap, usageLegacy, planLegacy, null, now);
-    Assert(s1.HasValidReading, "expected legacy Cursor reading");
-    AssertEqual("Pro", s1.Plan);
-    AssertEqual(2, s1.Windows.Count);
-    AssertEqual("Cursor Models", s1.Windows[0].Label);
-    AssertEqual("API Models", s1.Windows[1].Label);
-
-    string usageWeekly = """{"planUsage":{"totalPercentUsed":32.0}}""";
-    string planWeekly = """{"isMerged":true,"planInfo":{"planName":"pro_plus","includedUsagePeriod":"weekly","includedUsageResetsAt":1797831747593}}""";
-    var s2 = CursorProvider.ParseResponses(baseSnap, usageWeekly, planWeekly, null, now);
-    Assert(s2.HasValidReading, "expected weekly Cursor reading");
-    AssertEqual("Pro+", s2.Plan);
-    AssertEqual(1, s2.Windows.Count);
-    AssertEqual("Weekly", s2.Windows[0].Label);
-    AssertEqual(32.0, s2.Windows[0].UsedPercent);
-});
-
 // ---- CopilotProvider ----
 
 Test("Copilot: parses quota snapshots and skips has_quota=false / unlimited", () =>
@@ -290,6 +265,26 @@ Test("T3 Code: an account that is turned off stays in Settings under its name an
     AssertEqual("not listed, no", $"{InSettings()}, {OnScreen()}", "removed in T3 Code");
 });
 
+Test("Cursor is shown only when T3 Code reports it, and Gemini CLI is gone, also with settings from an older version", () =>
+{
+    using var usage = new UsageManager();
+    var settings = JsonSerializer.Deserialize("""{"EnabledOptionalProviders":["gemini"],"MultiAccountCodex":false}""", SettingsJson.Default.Settings)!;
+    string Listed() => string.Join(", ", usage.GetConfigurableProviders(settings).Select(x => x.Key).Where(k => k is "cursor" or "gemini"));
+    AssertEqual("", Listed(), "without T3 Code");
+
+    // Someone who only uses Cursor: everything Bar Tab could read itself is off.
+    foreach (string key in new[] { "claude", "codex", "antigravity", "grokbuild" }) settings.SetEnabled(key, false);
+    settings.UseT3CodeSource = true;
+    AssertEqual(true, usage.NeedsT3Locked(settings, now), "T3 Code is asked, although nothing is on yet");
+    void Answer(T3ReadResult res) => usage.ApplyT3Locked(res, settings, false, new List<UsageAlert>(), new List<string>());
+    Answer(T3Answer($$"""{"driver":"cursor","instanceId":"cursor","displayName":"Cursor","enabled":true,"usageLimits":{{t3Good}}}"""));
+    AssertEqual("cursor", Listed(), "reported by T3 Code");
+    AssertEqual("False, True", $"{usage.NeedsT3Locked(settings, now.AddMinutes(1))}, {usage.NeedsT3Locked(settings, now.AddMinutes(6))}", "asked again after five minutes");
+    Answer(new T3ReadResult(false, "T3 Code not running", new()));
+    var kept = usage.GetOrderedSnapshots(settings).Single(s => s.Key == "cursor");
+    AssertEqual("T3 Code, 19, out of date", $"{kept.Source}, {kept.Windows[0].UsedPercent}, {(kept.IsStale ? "out of date" : "fresh")}", "T3 Code closed");
+});
+
 Test("T3 Code: switching the source off removes everything that came from it", () =>
 {
     using var usage = new UsageManager();
@@ -298,7 +293,7 @@ Test("T3 Code: switching the source off removes everything that came from it", (
         $$"""{"driver":"cursor","instanceId":"cursor","displayName":"Grok Build","enabled":true,"usageLimits":{{t3Good}}}"""),
         settings, false, new List<UsageAlert>(), new List<string>());
     // Everything Bar Tab could read itself is off, so this runs no CLI.
-    foreach (string key in new[] { "claude", "cursor", "antigravity" }) settings.SetEnabled(key, false);
+    foreach (string key in new[] { "claude", "antigravity" }) settings.SetEnabled(key, false);
     AssertEqual("codex, codex:work, grokbuild", string.Join(", ", usage.GetOrderedSnapshots(settings).Select(s => s.Key).Order()), "on");
 
     settings.UseT3CodeSource = false;

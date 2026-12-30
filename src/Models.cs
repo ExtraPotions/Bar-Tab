@@ -8,7 +8,6 @@ internal enum ProviderKind
     Antigravity,
     GrokBuild,
     Copilot,
-    Gemini,
     Ollama,
     Amp,
     Kiro,

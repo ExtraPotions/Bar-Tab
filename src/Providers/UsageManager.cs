@@ -80,11 +80,11 @@ internal sealed class UsageManager : IDisposable
     }
 
     private static bool IsT3NativeKind(ProviderKind kind) =>
-        kind is ProviderKind.Claude or ProviderKind.Codex or ProviderKind.Antigravity or ProviderKind.GrokBuild;
+        kind is ProviderKind.Claude or ProviderKind.Codex or ProviderKind.Antigravity or ProviderKind.GrokBuild or ProviderKind.Cursor;
 
     private List<string> KnownProviderKeys(Settings settings)
     {
-        var keys = new List<string> { "claude", "codex", "cursor", "antigravity" };
+        var keys = new List<string> { "claude", "codex", "antigravity" };
         if (settings.UseT3CodeSource) keys.Add("grokbuild");
 
         if (!settings.UseT3CodeSource && settings.MultiAccountCodex)
@@ -95,7 +95,7 @@ internal sealed class UsageManager : IDisposable
         }
 
         // Optional / extended providers (off until enabled in Settings -> Providers)
-        foreach (string opt in new[] { "copilot", "gemini", "ollama", "amp", "kiro", "openrouter", "zai", "opencode" })
+        foreach (string opt in new[] { "copilot", "ollama", "amp", "kiro", "openrouter", "zai", "opencode" })
             if (!keys.Contains(opt, StringComparer.OrdinalIgnoreCase))
                 keys.Add(opt);
 
@@ -120,7 +120,6 @@ internal sealed class UsageManager : IDisposable
         if (lower == "antigravity") return (ProviderKind.Antigravity, "Antigravity");
         if (lower == "grokbuild") return (ProviderKind.GrokBuild, "Grok Build");
         if (lower == "copilot") return (ProviderKind.Copilot, "GitHub Copilot");
-        if (lower == "gemini") return (ProviderKind.Gemini, "Gemini CLI");
         if (lower == "ollama") return (ProviderKind.Ollama, "Ollama");
         if (lower == "amp") return (ProviderKind.Amp, "Amp");
         if (lower == "kiro") return (ProviderKind.Kiro, "Kiro");
@@ -253,14 +252,7 @@ internal sealed class UsageManager : IDisposable
         bool needT3 = force;
         if (!needT3)
         {
-            lock (_gate)
-            {
-                var enabledKeys = KnownProviderKeys(settings)
-                    .Where(k => settings.IsEnabled(k) && IsT3NativeKind(DescribeKey(k).Kind))
-                    .ToList();
-                needT3 = enabledKeys.Any(k => !_snapshots.TryGetValue(k, out var s) ||
-                    s.CheckedAt is not DateTimeOffset ct || (now - ct) >= TimeSpan.FromMinutes(5) || s.IsStale);
-            }
+            lock (_gate) needT3 = NeedsT3Locked(settings, now);
         }
 
         var coveredKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -322,6 +314,13 @@ internal sealed class UsageManager : IDisposable
             await RefreshStandaloneAsync(settings, force, allowAlerts, skipKeys: coveredKeys).ConfigureAwait(false);
     }
 
+    // Until T3 Code has answered once, only asking it tells which accounts it has.
+    internal bool NeedsT3Locked(Settings settings, DateTimeOffset now) =>
+        _t3Accounts.Count == 0 || KnownProviderKeys(settings)
+            .Where(k => settings.IsEnabled(k) && IsT3NativeKind(DescribeKey(k).Kind))
+            .Any(k => !_snapshots.TryGetValue(k, out var s) ||
+                s.CheckedAt is not DateTimeOffset ct || (now - ct) >= TimeSpan.FromMinutes(5) || s.IsStale);
+
     // Takes in T3 Code's answer and returns the keys that need no CLI read. An account only T3 Code can read is never
     // dropped because a check failed: it keeps its last figures, marked out of date, or shows why it has none.
     internal HashSet<string> ApplyT3Locked(
@@ -330,7 +329,7 @@ internal sealed class UsageManager : IDisposable
         var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var profiles = CodexProvider.DiscoverProfiles(settings.MultiAccountCodex);
         var ownRead = new HashSet<string>(profiles.Select(p => p.Key), StringComparer.OrdinalIgnoreCase)
-            { "claude", "cursor", "antigravity" };
+            { "claude", "antigravity" };
         var t3Only = _snapshots.Values.Where(s => s.Source == "T3 Code" && !ownRead.Contains(s.Key)).ToList();
 
         _t3Error = res.Available ? null : res.Error;
@@ -415,14 +414,10 @@ internal sealed class UsageManager : IDisposable
             }
         }
 
-        if (ShouldQuery("cursor"))
-            tasks.Add(RunProviderAsync("cursor", (prev, ct) => CursorProvider.ReadAsync(prev, ct), settings, allowAlerts));
         if (ShouldQuery("antigravity"))
             tasks.Add(RunProviderAsync("antigravity", (prev, ct) => AntigravityProvider.ReadAsync(prev, ct), settings, allowAlerts));
         if (ShouldQuery("copilot"))
             tasks.Add(RunProviderAsync("copilot", (prev, ct) => CopilotProvider.ReadAsync(prev, ct), settings, allowAlerts));
-        if (ShouldQuery("gemini"))
-            tasks.Add(RunProviderAsync("gemini", (prev, ct) => ExtraProviders.ReadGeminiAsync(prev, ct), settings, allowAlerts));
         if (ShouldQuery("ollama"))
             tasks.Add(RunProviderAsync("ollama", (prev, ct) => ExtraProviders.ReadOllamaAsync(prev, ct), settings, allowAlerts));
         if (ShouldQuery("amp"))

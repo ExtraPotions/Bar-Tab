@@ -40,9 +40,6 @@ internal static class ProviderIcons
                 case ProviderKind.Copilot:
                     DrawCopilot(g, light ? Color.FromArgb(alpha, 9, 105, 218) : Color.FromArgb(alpha, 88, 166, 255));
                     break;
-                case ProviderKind.Gemini:
-                    DrawGemini(g, light, alpha);
-                    break;
                 case ProviderKind.Ollama:
                     DrawOllama(g, light ? Color.FromArgb(alpha, 52, 58, 70) : Color.FromArgb(alpha, 224, 228, 238));
                     break;
@@ -178,22 +175,6 @@ internal static class ProviderIcons
         // Dual visor eyes
         g.FillRectangle(brush, 7.4f, 10.5f, 2.6f, 4.2f);
         g.FillRectangle(brush, 14.0f, 10.5f, 2.6f, 4.2f);
-    }
-
-    // 4-point Gemini star diamond (blue-violet gradient).
-    private static void DrawGemini(Graphics g, bool light, int alpha)
-    {
-        using var path = new GraphicsPath();
-        path.AddBezier(new PointF(12, 2.2f), new PointF(12.8f, 8.8f), new PointF(15.2f, 11.2f), new PointF(21.8f, 12));
-        path.AddBezier(new PointF(21.8f, 12), new PointF(15.2f, 12.8f), new PointF(12.8f, 15.2f), new PointF(12, 21.8f));
-        path.AddBezier(new PointF(12, 21.8f), new PointF(11.2f, 15.2f), new PointF(8.8f, 12.8f), new PointF(2.2f, 12));
-        path.AddBezier(new PointF(2.2f, 12), new PointF(8.8f, 11.2f), new PointF(11.2f, 8.8f), new PointF(12, 2.2f));
-        path.CloseFigure();
-
-        using var brush = new LinearGradientBrush(new PointF(2, 2), new PointF(22, 22),
-            light ? Color.FromArgb(alpha, 46, 116, 236) : Color.FromArgb(alpha, 96, 165, 255),
-            light ? Color.FromArgb(alpha, 136, 76, 224) : Color.FromArgb(alpha, 180, 132, 255));
-        g.FillPath(brush, path);
     }
 
     // Minimalist Ollama llama silhouette.

@@ -14,7 +14,6 @@ internal sealed class Settings
     private static readonly HashSet<string> OptionalProviderKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "copilot",
-        "gemini",
         "ollama",
         "amp",
         "kiro",
@@ -65,7 +64,6 @@ internal sealed class Settings
         "antigravity",
         "grokbuild",
         "copilot",
-        "gemini",
         "ollama",
         "amp",
         "kiro",

@@ -242,16 +242,14 @@ Run-Check "ui-rules" {
     return $errs
 }
 
-# 6. Read-only Cursor SQLite & privacy invariants
+# 6. Privacy invariants
 Run-Check "read-only-and-privacy" {
     $errs = @()
-    $cursorPath = Join-Path $Root "src\Providers\CursorProvider.cs"
-    if (Test-Path -LiteralPath $cursorPath) {
-        $code = Strip-CsComments (Get-Content -LiteralPath $cursorPath -Raw)
-        if ($code -notmatch 'SQLITE_OPEN_READONLY') { $errs += "CursorProvider.cs must open SQLite read-only" }
-        if ($code -notmatch 'mode=ro') { $errs += "CursorProvider.cs must include mode=ro URI parameter" }
-        if ($code -notmatch 'ZeroMemory') { $errs += "CursorProvider.cs must wipe decrypted key/plaintext buffers" }
-    } else { $errs += "Missing src/Providers/CursorProvider.cs" }
+    # Cursor's and Google's terms don't let other apps use the logins of Cursor and Gemini CLI.
+    foreach ($f in (Get-ChildItem -LiteralPath (Join-Path $Root "src") -Filter "*.cs" -Recurse -File)) {
+        $code = Strip-CsComments (Get-Content -LiteralPath $f.FullName -Raw)
+        if ($code -match 'state\.vscdb|cursor\.sh|oauth_creds|cloudcode-pa') { $errs += "$($f.Name) uses the login of Cursor or Gemini CLI" }
+    }
 
     $t3Path = Join-Path $Root "src\Providers\T3CodeProvider.cs"
     if (Test-Path -LiteralPath $t3Path) {
