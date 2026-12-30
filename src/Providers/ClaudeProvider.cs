@@ -28,10 +28,11 @@ internal static class ClaudeProvider
         if (exe is null)
             return baseSnap.WithFailureKeepingReading(ProviderFailureKind.CliNotFound, "Claude CLI not found");
 
+        // Without skip_behaviors the CLI analyses every local transcript before it answers (30 to 50 s with a long history).
         string[] stdin =
         {
             $"{{\"type\":\"control_request\",\"request_id\":\"{InitId}\",\"request\":{{\"subtype\":\"initialize\"}}}}",
-            $"{{\"type\":\"control_request\",\"request_id\":\"{UsageId}\",\"request\":{{\"subtype\":\"get_usage\"}}}}",
+            $"{{\"type\":\"control_request\",\"request_id\":\"{UsageId}\",\"request\":{{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}}}",
         };
         string[] args =
         {
@@ -45,7 +46,7 @@ internal static class ClaudeProvider
             stdin,
             stopWhenOutput: HasCompletedResponse,
             stopWhenError: null,
-            timeout: TimeSpan.FromSeconds(22),
+            timeout: TimeSpan.FromSeconds(90), // an older CLI may ignore skip_behaviors
             extraEnv: null,
             ct: ct).ConfigureAwait(false);
 
