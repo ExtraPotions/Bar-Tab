@@ -206,6 +206,66 @@ Test("Copilot: a free_limited_copilot SKU is labelled Free although copilot_plan
     AssertEqual("Free", CopilotProvider.ParseOutput(baseSnap, json, now).Plan);
 });
 
+// ---- T3CodeProvider ----
+
+const string t3Good = """{"checkedAt":"2026-12-15T01:00:00Z","windows":[{"id":"weekly","label":"Weekly","usedPercent":19}]}""";
+const string t3Failed = """{"checkedAt":"2026-12-15T01:00:00Z","windows":[],"unavailable":{"reason":"probeFailed","message":"Codex did not answer the usage request."}}""";
+string T3Codex2(string limits) => $$"""{"driver":"codex","instanceId":"codex_plus","displayName":"Codex 2 - Plus","enabled":true,"usageLimits":{{limits}}}""";
+const string t3Codex1 = $$"""{"driver":"codex","instanceId":"codex","displayName":"Codex 1 - Pro","enabled":true,"usageLimits":{{t3Good}}}""";
+
+T3ReadResult T3Answer(params string[] accounts)
+{
+    using var doc = JsonDocument.Parse($$"""{"providers":[{{string.Join(",", accounts)}}]}""");
+    return new T3ReadResult(true, null, T3CodeProvider.ParseConfig(doc.RootElement, now));
+}
+
+Test("T3 Code: an account that is on but has no figures is kept with the reason; off and API accounts are not", () =>
+{
+    var found = T3Answer(
+        t3Codex1,
+        T3Codex2(t3Failed),
+        """{"driver":"codex","instanceId":"codex_api","displayName":"Codex - API","enabled":true,"usageLimits":{"windows":[],"unavailable":{"reason":"unsupported"}}}""",
+        """{"driver":"claudeAgent","instanceId":"claude_work","displayName":"Claude 2","enabled":true,"installed":false,"auth":{"status":"unknown"}}""",
+        """{"driver":"cursor","instanceId":"cursor","displayName":"Grok Build","enabled":true,"auth":{"status":"unauthenticated"}}""",
+        """{"driver":"antigravity","instanceId":"antigravity","displayName":"Antigravity","enabled":false,"usageLimits":{"windows":[]}}""").Snapshots;
+
+    AssertEqual("codex: 19, codex:plus: No figures from T3 Code, claude_work: No figures from T3 Code, grokbuild: Not signed in",
+        string.Join(", ", found.Select(s => $"{s.Key}: {(s.HasValidReading ? s.Windows[0].UsedPercent : s.FailureMessage)}")));
+});
+
+Test("T3 Code: a failed check or a stopped T3 Code never drops an account; switching it off there does", () =>
+{
+    using var usage = new UsageManager();
+    var settings = new Settings { UseT3CodeSource = true, MultiAccountCodex = false };
+    string Codex2After(T3ReadResult res)
+    {
+        usage.ApplyT3Locked(res, settings, false, new List<UsageAlert>(), new List<string>());
+        var s = usage.GetOrderedSnapshots(settings).FirstOrDefault(x => x.Key == "codex:plus");
+        if (s is null) return "gone";
+        return $"{(s.HasValidReading ? s.Windows[0].UsedPercent : "none")}{(s.IsStale ? " out of date" : "")} {s.FailureMessage}".Trim();
+    }
+
+    AssertEqual("none No figures from T3 Code", Codex2After(T3Answer(t3Codex1, T3Codex2(t3Failed))), "failed at start");
+    AssertEqual("19", Codex2After(T3Answer(t3Codex1, T3Codex2(t3Good))), "checked");
+    AssertEqual("19 out of date No figures from T3 Code", Codex2After(T3Answer(t3Codex1, T3Codex2(t3Failed))), "failed later");
+    AssertEqual("19 out of date T3 Code not running", Codex2After(new T3ReadResult(false, "T3 Code not running", new())), "T3 Code closed");
+    AssertEqual("19 out of date T3 Code not running", Codex2After(T3Answer()), "T3 Code still starting");
+    AssertEqual("19", Codex2After(T3Answer(t3Codex1, T3Codex2(t3Good))), "back");
+    AssertEqual("gone", Codex2After(T3Answer(t3Codex1)), "switched off in T3 Code");
+});
+
+Test("T3 Code: accounts Bar Tab can read itself fall back to their CLI when T3 Code has no figures", () =>
+{
+    using var usage = new UsageManager();
+    var settings = new Settings { UseT3CodeSource = true, MultiAccountCodex = false };
+    const string claude = """{"driver":"claudeAgent","instanceId":"claudeAgent","displayName":"Claude","enabled":true}""";
+    string Covered(params string[] accounts) => string.Join(", ",
+        usage.ApplyT3Locked(T3Answer(accounts), settings, false, new List<UsageAlert>(), new List<string>()).Order());
+
+    AssertEqual("codex, codex:plus", Covered(t3Codex1, T3Codex2(t3Failed), claude), "Claude is left to the CLI");
+    AssertEqual("codex:plus", Covered(T3Codex2(t3Failed)), "no Codex figures at all, so the CLI reads the default one");
+});
+
 // ---- Models & Missing-Never-Means-Zero ----
 
 Test("ProviderSnapshot: failure preserves last valid reading marked stale", () =>

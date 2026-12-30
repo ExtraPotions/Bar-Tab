@@ -225,7 +225,11 @@ internal sealed class UsageManager : IDisposable
             : RefreshStandaloneAsync(settings, force, allowAlerts);
     }
 
-    private async Task RefreshWithT3FallbackAsync(Settings settings, bool force, bool allowAlerts)
+    // Asks T3 Code alone, without running any CLI, so it can be tried often until it answers.
+    public Task RetryT3Async(Settings settings) =>
+        _disposed ? Task.CompletedTask : RefreshWithT3FallbackAsync(settings, force: true, allowAlerts: true, t3Only: true);
+
+    private async Task RefreshWithT3FallbackAsync(Settings settings, bool force, bool allowAlerts, bool t3Only = false)
     {
         var now = DateTimeOffset.UtcNow;
         bool needT3 = force;
@@ -242,6 +246,7 @@ internal sealed class UsageManager : IDisposable
         }
 
         var coveredKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool recheck = false;
         if (needT3)
         {
             CancellationTokenSource? cts = null;
@@ -252,7 +257,7 @@ internal sealed class UsageManager : IDisposable
                     cts = new CancellationTokenSource();
                     _t3InFlight = cts;
                     foreach (string k in _snapshots.Keys.ToList())
-                        if (settings.IsEnabled(k) && IsT3NativeKind(_snapshots[k].Kind))
+                        if (!t3Only && settings.IsEnabled(k) && IsT3NativeKind(_snapshots[k].Kind))
                             _snapshots[k] = _snapshots[k] with { IsRefreshing = true };
                 }
             }
@@ -269,42 +274,11 @@ internal sealed class UsageManager : IDisposable
 
                     lock (_gate)
                     {
-                        _t3Error = res.Available ? null : res.Error;
-                        if (res.Available)
-                        {
-                            bool t3HasCodex = res.Snapshots.Any(s => s.Kind == ProviderKind.Codex);
-                            if (t3HasCodex)
-                            {
-                                foreach (var prof in CodexProvider.DiscoverProfiles(settings.MultiAccountCodex))
-                                {
-                                    coveredKeys.Add(prof.Key);
-                                    if (!res.Snapshots.Any(s => string.Equals(s.Key, prof.Key, StringComparison.OrdinalIgnoreCase)))
-                                        _snapshots.Remove(prof.Key);
-                                }
-                            }
-
-                            foreach (var snap in res.Snapshots)
-                            {
-                                if (!settings.IsEnabled(snap.Key)) continue;
-                                coveredKeys.Add(snap.Key);
-                                var paced = WithPaceLocked(snap);
-                                _snapshots[snap.Key] = paced;
-                                if (allowAlerts) EvaluateAlertsLocked(paced, settings, alerts, autoConsumeKeys);
-                            }
-                            foreach (string k in _snapshots.Keys.ToList())
-                                if (_snapshots[k].IsRefreshing && coveredKeys.Contains(k))
-                                    _snapshots[k] = _snapshots[k] with { IsRefreshing = false };
-                        }
-                        else if (settings.IsEnabled("grokbuild"))
-                        {
-                            _snapshots.TryGetValue("grokbuild", out var prev);
-                            var baseSnap = prev ?? new ProviderSnapshot(
-                                "grokbuild", ProviderKind.GrokBuild, "Grok Build", null, "T3 Code",
-                                Array.Empty<QuotaWindow>(), null, null);
-                            _snapshots["grokbuild"] = baseSnap.WithFailureKeepingReading(
-                                ProviderFailureKind.T3Unavailable, res.Error ?? "T3 Code unavailable");
-                            coveredKeys.Add("grokbuild");
-                        }
+                        // T3 Code answers an unforced read from its cache. The first time an account has no figures
+                        // there, have T3 Code check it now instead of leaving it empty until the next refresh.
+                        recheck = !force && res.Snapshots.Any(s =>
+                            !s.HasValidReading && settings.IsEnabled(s.Key) && !_snapshots.ContainsKey(s.Key));
+                        coveredKeys = ApplyT3Locked(res, settings, allowAlerts, alerts, autoConsumeKeys);
                     }
                     Changed?.Invoke();
                     foreach (var a in alerts) AlertTriggered?.Invoke(a);
@@ -322,7 +296,65 @@ internal sealed class UsageManager : IDisposable
             }
         }
 
-        await RefreshStandaloneAsync(settings, force, allowAlerts, skipKeys: coveredKeys).ConfigureAwait(false);
+        if (recheck)
+            await RefreshWithT3FallbackAsync(settings, force: true, allowAlerts, t3Only).ConfigureAwait(false);
+        else if (!t3Only)
+            await RefreshStandaloneAsync(settings, force, allowAlerts, skipKeys: coveredKeys).ConfigureAwait(false);
+    }
+
+    // Takes in T3 Code's answer and returns the keys that need no CLI read. An account only T3 Code can read is never
+    // dropped because a check failed: it keeps its last figures, marked out of date, or shows why it has none.
+    internal HashSet<string> ApplyT3Locked(
+        T3ReadResult res, Settings settings, bool allowAlerts, List<UsageAlert> alerts, List<string> autoConsumeKeys)
+    {
+        var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var profiles = CodexProvider.DiscoverProfiles(settings.MultiAccountCodex);
+        var ownRead = new HashSet<string>(profiles.Select(p => p.Key), StringComparer.OrdinalIgnoreCase)
+            { "claude", "cursor", "antigravity" };
+        var t3Only = _snapshots.Values.Where(s => s.Source == "T3 Code" && !ownRead.Contains(s.Key)).ToList();
+
+        _t3Error = res.Available ? null : res.Error;
+        if (res.Available)
+        {
+            if (res.Snapshots.Any(s => s.Kind == ProviderKind.Codex && s.HasValidReading))
+            {
+                foreach (var prof in profiles)
+                {
+                    covered.Add(prof.Key);
+                    if (!res.Snapshots.Any(s => string.Equals(s.Key, prof.Key, StringComparison.OrdinalIgnoreCase)))
+                        _snapshots.Remove(prof.Key);
+                }
+            }
+
+            foreach (var snap in res.Snapshots)
+            {
+                if (!settings.IsEnabled(snap.Key)) continue;
+                if (!snap.HasValidReading && ownRead.Contains(snap.Key) && !covered.Contains(snap.Key)) continue;
+                covered.Add(snap.Key);
+                var next = snap;
+                if (!snap.HasValidReading && _snapshots.TryGetValue(snap.Key, out var prev))
+                    next = prev.WithFailureKeepingReading(snap.FailureKind, snap.FailureMessage!);
+                _snapshots[snap.Key] = next = WithPaceLocked(next);
+                if (allowAlerts && snap.HasValidReading) EvaluateAlertsLocked(next, settings, alerts, autoConsumeKeys);
+            }
+
+            // Switched off or removed in T3 Code. An answer without any account means it is still starting.
+            foreach (var gone in t3Only.Where(s => res.Snapshots.Count > 0 && !covered.Contains(s.Key)))
+                _snapshots.Remove(gone.Key);
+        }
+        else
+        {
+            if (!_snapshots.ContainsKey("grokbuild"))
+                t3Only.Add(new ProviderSnapshot("grokbuild", ProviderKind.GrokBuild, "Grok Build", null, "T3 Code",
+                    Array.Empty<QuotaWindow>(), null, null));
+            foreach (var s in t3Only.Where(s => settings.IsEnabled(s.Key)))
+                _snapshots[s.Key] = s.WithFailureKeepingReading(ProviderFailureKind.T3Unavailable, res.Error ?? "T3 Code unavailable");
+        }
+
+        foreach (string k in _snapshots.Keys.ToList())
+            if (_snapshots[k].IsRefreshing && !_inFlight.ContainsKey(k))
+                _snapshots[k] = _snapshots[k] with { IsRefreshing = false };
+        return covered;
     }
 
     private Task RefreshStandaloneAsync(Settings settings, bool force, bool allowAlerts, HashSet<string>? skipKeys = null)

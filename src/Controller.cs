@@ -12,7 +12,7 @@ internal sealed class Controller : Win32Window, IDisposable
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValue = "BarTab";
 
-    private const int TimerLayout = 1, TimerOpenRefresh = 2, TimerBgRefresh = 3, TimerAnchorScan = 4, TimerUpdateCheck = 5;
+    private const int TimerLayout = 1, TimerOpenRefresh = 2, TimerBgRefresh = 3, TimerAnchorScan = 4, TimerUpdateCheck = 5, TimerT3Retry = 6;
 
     private readonly UiContext _ui;
     private readonly int _taskbarCreated = Native.RegisterWindowMessageW("TaskbarCreated");
@@ -71,6 +71,7 @@ internal sealed class Controller : Win32Window, IDisposable
         Native.SetTimer(Handle, (UIntPtr)TimerLayout, 1000, IntPtr.Zero);
         ConfigureBackgroundTimer();
         Native.SetTimer(Handle, (UIntPtr)TimerUpdateCheck, 3_600_000, IntPtr.Zero);
+        Native.SetTimer(Handle, (UIntPtr)TimerT3Retry, 60_000, IntPtr.Zero);
 
         Layout();
         _anchorTimer = new System.Threading.Timer(_ => ScanAnchors(), null, 0, _shellHookRegistered ? 15_000 : 3_000);
@@ -881,6 +882,11 @@ internal sealed class Controller : Win32Window, IDisposable
                     case TimerUpdateCheck:
                         _ = MaybeCheckForUpdatesAsync();
                         break;
+                    case TimerT3Retry:
+                        // T3 Code is often opened after Bar Tab, and its accounts can't be read without it.
+                        if (_settings.UseT3CodeSource && _settings.BackgroundRefresh && !Paused && _usage.T3Error is not null)
+                            _ = _usage.RetryT3Async(_settings);
+                        break;
                 }
                 return IntPtr.Zero;
 
@@ -991,7 +997,7 @@ internal sealed class Controller : Win32Window, IDisposable
         if (_wtsRegistered && Handle != IntPtr.Zero) Native.WTSUnRegisterSessionNotification(Handle);
         if (_shellHookRegistered && Handle != IntPtr.Zero) Native.DeregisterShellHookWindow(Handle);
         if (Handle != IntPtr.Zero)
-            foreach (int id in new[] { TimerLayout, TimerOpenRefresh, TimerBgRefresh, TimerAnchorScan, TimerUpdateCheck })
+            foreach (int id in new[] { TimerLayout, TimerOpenRefresh, TimerBgRefresh, TimerAnchorScan, TimerUpdateCheck, TimerT3Retry })
                 Native.KillTimer(Handle, (UIntPtr)id);
         foreach (var s in _strips.Values) s.Destroy();
         _strips.Clear();

@@ -162,7 +162,9 @@ internal static class T3CodeProvider
         catch (Exception) { return null; }
     }
 
-    private static List<ProviderSnapshot> ParseConfig(JsonElement config, DateTimeOffset now)
+    // An account without figures (its last check failed, or T3 Code hasn't checked it since starting) is returned
+    // without a reading, so it isn't mistaken for one that is switched off or gone.
+    internal static List<ProviderSnapshot> ParseConfig(JsonElement config, DateTimeOffset now)
     {
         var result = new List<ProviderSnapshot>();
         if (!config.TryGetProperty("providers", out var providers) || providers.ValueKind != JsonValueKind.Array)
@@ -176,20 +178,18 @@ internal static class T3CodeProvider
             string name = GetString(p, "displayName") ?? GetString(p, "name") ?? rawProvider;
 
             if (!TryMapKind(rawProvider, name, out var kind)) continue;
-            if (!p.TryGetProperty("usageLimits", out var ul) || ul.ValueKind != JsonValueKind.Object) continue;
+            if (p.TryGetProperty("enabled", out var enabledEl) && enabledEl.ValueKind == JsonValueKind.False) continue;
 
-            bool hasUnavailable = ul.TryGetProperty("unavailable", out var unavailEl) && unavailEl.ValueKind == JsonValueKind.Object;
+            string key = MapCanonicalKey(kind, instanceId);
+            bool hasAuth = p.TryGetProperty("auth", out var authEl) && authEl.ValueKind == JsonValueKind.Object;
+            bool hasLimits = p.TryGetProperty("usageLimits", out var ul) && ul.ValueKind == JsonValueKind.Object;
+            JsonElement unavailEl = default;
+            bool hasUnavailable = hasLimits && ul.TryGetProperty("unavailable", out unavailEl) && unavailEl.ValueKind == JsonValueKind.Object;
             string? unavailReason = hasUnavailable ? GetString(unavailEl, "reason") : null;
             if (string.Equals(unavailReason, "unsupported", StringComparison.OrdinalIgnoreCase)) continue;
 
-            DateTimeOffset? checkedAt = ParseIso(GetString(ul, "checkedAt")) ?? now;
-            string? authType = p.TryGetProperty("auth", out var authEl) && authEl.ValueKind == JsonValueKind.Object
-                ? GetString(authEl, "type")
-                : null;
-            string? plan = NormalizeT3Plan(authType ?? GetString(ul, "plan") ?? GetString(ul, "planType"), kind);
-
             var windows = new List<QuotaWindow>();
-            if (ul.TryGetProperty("windows", out var winArr) && winArr.ValueKind == JsonValueKind.Array)
+            if (hasLimits && ul.TryGetProperty("windows", out var winArr) && winArr.ValueKind == JsonValueKind.Array)
             {
                 foreach (var w in winArr.EnumerateArray())
                 {
@@ -205,7 +205,18 @@ internal static class T3CodeProvider
                 }
             }
 
-            if (windows.Count == 0) continue;
+            if (windows.Count == 0)
+            {
+                bool signedOut = hasAuth && GetString(authEl, "status") == "unauthenticated";
+                result.Add(new ProviderSnapshot(key, kind, name, null, "T3 Code", windows, null, null,
+                    FailureKind: signedOut ? ProviderFailureKind.NotSignedIn : ProviderFailureKind.Error,
+                    FailureMessage: signedOut ? "Not signed in" : "No figures from T3 Code"));
+                continue;
+            }
+
+            DateTimeOffset? checkedAt = ParseIso(GetString(ul, "checkedAt")) ?? now;
+            string? authType = hasAuth ? GetString(authEl, "type") : null;
+            string? plan = NormalizeT3Plan(authType ?? GetString(ul, "plan") ?? GetString(ul, "planType"), kind);
 
             BankedResets? banked = null;
             if (ul.TryGetProperty("resetCredits", out var rc) && rc.ValueKind == JsonValueKind.Object)
@@ -219,7 +230,6 @@ internal static class T3CodeProvider
                 }
             }
 
-            string key = MapCanonicalKey(kind, instanceId);
             bool stale = hasUnavailable || (checkedAt is DateTimeOffset ct0 && (now - ct0) > TimeSpan.FromMinutes(10));
             string? errMsg = hasUnavailable ? (GetString(unavailEl, "message") ?? unavailReason) : null;
             result.Add(new ProviderSnapshot(
