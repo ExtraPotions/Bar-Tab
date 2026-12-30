@@ -59,7 +59,7 @@ internal sealed class Controller : Win32Window, IDisposable
         _flyout.Closed += OnFlyoutClosed;
 
         _tray = new TrayIcon(Handle);
-        _tray.SetVisible(_settings.ShowTrayIcon, _light);
+        _tray.SetVisible(_settings.ShowTrayIcon);
 
         _usage.Changed += () => _ui.Post(_ => OnUsageChanged(), null);
         _usage.AlertTriggered += a => _ui.Post(_ => EnqueueAlert(a), null);
@@ -402,14 +402,14 @@ internal sealed class Controller : Win32Window, IDisposable
                 if (!_settings.ShowTaskbarStrip && !_settings.ShowTrayIcon)
                 {
                     _settings.ShowTrayIcon = true;
-                    _tray.SetVisible(true, _light);
+                    _tray.SetVisible(true);
                 }
                 break;
             case "tray":
                 _settings.ShowTrayIcon = !_settings.ShowTrayIcon;
                 if (!_settings.ShowTrayIcon && !_settings.ShowTaskbarStrip)
                     _settings.ShowTaskbarStrip = true;
-                _tray.SetVisible(_settings.ShowTrayIcon, _light);
+                _tray.SetVisible(_settings.ShowTrayIcon);
                 break;
             case "startup":
                 SetStartup(!StartupEnabled());
@@ -655,7 +655,7 @@ internal sealed class Controller : Win32Window, IDisposable
         _strips.Clear();
         _tooltip.Hide();
         _flyout.Hide();
-        _tray.ReAddAfterExplorerRestart(_light);
+        _tray.ReAddAfterExplorerRestart();
         Layout();
         TriggerAnchorScan();
     }
@@ -891,7 +891,6 @@ internal sealed class Controller : Win32Window, IDisposable
                 {
                     _light = light;
                     ApplyMenuTheme();
-                    _tray.UpdateTheme(_light);
                     Layout();
                 }
                 if (_flyout.IsVisible) _flyout.UpdateState(BuildFlyoutState(), _light);

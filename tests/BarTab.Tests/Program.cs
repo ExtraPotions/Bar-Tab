@@ -309,6 +309,31 @@ Test("Renderers: all 4 styles x 2 layouts and all 4 flyout tabs render cleanly",
     }
 });
 
+Test("App mark: receipt with a pink rim, plum body and white bars, grey when muted", () =>
+{
+    // In a 128 px box the mark uses assets/icon.svg's units: box px = 0.795 * svg unit - 15.5.
+    System.Drawing.Color At(bool muted, int x, int y)
+    {
+        using var bmp = new System.Drawing.Bitmap(128, 128);
+        using (var g = System.Drawing.Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            DrawingUtils.DrawAppMark(g, new System.Drawing.RectangleF(0, 0, 128, 128), muted);
+        }
+        return bmp.GetPixel(x, y);
+    }
+
+    AssertEqual(0, (int)At(false, 2, 2).A, "corner outside the receipt");
+    var bar = At(false, 64, 32);
+    Assert(bar.R > 245 && bar.G > 245 && bar.B > 245, $"top bar should be white, got {bar}");
+    var body = At(false, 64, 45);
+    Assert(body.R is > 90 and < 130 && body.G < 45 && body.B > body.G, $"body should be plum, got {body}");
+    var rim = At(false, 27, 64);
+    Assert(rim.R > 230 && rim.G > 140 && rim.B > rim.G, $"rim should be pink, got {rim}");
+    var greyRim = At(true, 27, 64);
+    Assert(greyRim.R == greyRim.G && greyRim.G == greyRim.B, $"muted rim should be grey, got {greyRim}");
+});
+
 // ---- Pace ----
 
 Test("Pace: steady use projects a run-out time before reset", () =>

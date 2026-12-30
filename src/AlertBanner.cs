@@ -75,7 +75,7 @@ internal sealed class AlertBanner : Win32Window
         DrawingUtils.FillRoundRect(g, new RectangleF(0.5f, 0.5f, w - 1f, h - 1f), radius, bg);
         DrawingUtils.DrawRoundRect(g, new RectangleF(0.5f, 0.5f, w - 1f, h - 1f), radius, border, 1f);
 
-        DrawingUtils.DrawAppMark(g, new RectangleF(padX, (h - markSz) / 2f, markSz, markSz), light, muted: false);
+        DrawingUtils.DrawAppMark(g, new RectangleF(padX, (h - markSz) / 2f, markSz, markSz));
         using (var fgBrush = new SolidBrush(fg))
             g.DrawString(title, titleFont, fgBrush, new RectangleF(padX + markSz + gap, 0, titleSz.Width + 4, h), left);
         using (var stBrush = new SolidBrush(statusColor))

@@ -177,28 +177,65 @@ internal static class DrawingUtils
             new RectangleF(rect.X, rect.Y, rect.Width + 2f * scale, rect.Height + 1f * scale), fmt);
     }
 
-    // Compact 3-bar Bar Tab glyph for idle taskbar tile and tray icon.
-    public static void DrawAppMark(Graphics g, RectangleF rect, bool light, bool muted)
+    // Bar Tab's receipt icon as assets/icon.svg draws it at 28 px and below, in the SVG's own units.
+    // shortcut: the detailed design the SVG uses above 28 px is not ported; port it if the mark grows past that.
+    public static void DrawAppMark(Graphics g, RectangleF rect, bool muted = false)
     {
-        float pad = rect.Width * 0.14f;
-        float barW = rect.Width - pad * 2f;
-        float barH = MathF.Max(2f, rect.Height * 0.16f);
-        float gap = (rect.Height - pad * 2f - barH * 3f) / 2f;
-        float r = MathF.Max(1f, barH * 0.35f);
-        Color track = light ? Color.FromArgb(30, 0, 0, 0) : Color.FromArgb(36, 255, 255, 255);
-
-        (float Ratio, Color Color)[] bars =
+        Color Tone(int rgb)
         {
-            (0.85f, muted ? Color.FromArgb(140, 140, 140) : RemainingLevelColor(85, light)),
-            (0.52f, muted ? Color.FromArgb(120, 120, 120) : RemainingLevelColor(45, light)),
-            (0.24f, muted ? Color.FromArgb(100, 100, 100) : RemainingLevelColor(15, light)),
-        };
+            var c = Color.FromArgb(255, Color.FromArgb(rgb));
+            int grey = (int)(c.R * 0.299f + c.G * 0.587f + c.B * 0.114f);
+            return muted ? Color.FromArgb(grey, grey, grey) : c;
+        }
 
-        for (int i = 0; i < bars.Length; i++)
+        var state = g.Save();
+        try
         {
-            float y = rect.Y + pad + i * (barH + gap);
-            FillRoundRect(g, new RectangleF(rect.X + pad, y, barW, barH), r, track);
-            FillRoundRect(g, new RectangleF(rect.X + pad, y, barW * bars[i].Ratio, barH), r, bars[i].Color);
+            float s = MathF.Min(rect.Width, rect.Height) / 128f;
+            g.TranslateTransform(rect.X + (rect.Width - 128f * s) / 2f, rect.Y + (rect.Height - 128f * s) / 2f);
+            g.ScaleTransform(s, s);
+            using (var fit = new Matrix(0.795f, 0, 0, 0.795f, -15.5031f, -15.1056f)) g.MultiplyTransform(fit);
+
+            using var receipt = new GraphicsPath();
+            receipt.AddArc(44, 24, 40, 40, 180, 90);
+            receipt.AddArc(116, 24, 40, 40, 270, 90);
+            receipt.AddArc(148, 155.4f, 8, 8, 0, 44);
+            for (int i = 0; i < 4; i++) // torn edge: four tips with a notch between each pair
+            {
+                float tip = 142 - 28 * i;
+                receipt.AddArc(tip - 3.5f, 167.46f, 7, 7, 42.02f, 95.96f);
+                if (i < 3) receipt.AddArc(tip - 17, 162.34f, 6, 6, -42.84f, -94.32f);
+            }
+            receipt.AddArc(44, 155.4f, 8, 8, 136, 44);
+            receipt.CloseFigure();
+
+            using (var body = new LinearGradientBrush(new PointF(0, 24), new PointF(0, 174.46f), Tone(0x7D2056), Tone(0x4C113B)))
+                g.FillPath(body, receipt);
+
+            var inside = g.Save();
+            g.SetClip(receipt, CombineMode.Intersect);
+            using (var rim = new LinearGradientBrush(new PointF(40, 30), new PointF(160, 170), Tone(0xFFE8F1), Tone(0xB83278)))
+            {
+                rim.InterpolationColors = new ColorBlend
+                {
+                    Colors = new[] { Tone(0xFFE8F1), Tone(0xFFB8D0), Tone(0xFF7EA8), Tone(0xB83278) },
+                    Positions = new[] { 0f, 0.3f, 0.62f, 1f },
+                };
+                using var rimPen = new Pen(rim, 38) { LineJoin = LineJoin.Round };
+                g.DrawPath(rimPen, receipt);
+            }
+            g.Restore(inside);
+
+            FillRoundRect(g, new RectangleF(64, 50, 72, 19), 5, Color.White);
+            FillRoundRect(g, new RectangleF(64, 82, 48, 19), 5, Color.White);
+            FillRoundRect(g, new RectangleF(64, 114, 26, 19), 5, Color.White);
+
+            using var edge = new Pen(Tone(0x4C113B), 7) { LineJoin = LineJoin.Round };
+            g.DrawPath(edge, receipt);
+        }
+        finally
+        {
+            g.Restore(state);
         }
     }
 }

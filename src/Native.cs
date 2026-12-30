@@ -149,7 +149,7 @@ internal static class Native
     public const int WS_EX_CLIENTEDGE = 0x00000200, WS_EX_DLGMODALFRAME = 0x00000001;
     public const int ES_AUTOHSCROLL = 0x0080, ES_PASSWORD = 0x0020, BS_DEFPUSHBUTTON = 0x0001, BS_PUSHBUTTON = 0x0000;
     public const int WM_SETFONT = 0x0030, WM_COMMAND = 0x0111, VK_RETURN = 0x0D;
-    public const int SM_CXSCREEN = 0, SM_CYSCREEN = 1;
+    public const int SM_CXSCREEN = 0, SM_CYSCREEN = 1, SM_CXSMICON = 49, SM_CYSMICON = 50;
     public const int WS_EX_LAYERED = 0x80000, WS_EX_NOACTIVATE = 0x08000000, WS_EX_TOOLWINDOW = 0x80,
         WS_EX_TOPMOST = 0x8, WS_EX_TRANSPARENT = 0x20;
     public const int WM_NULL = 0, WM_RBUTTONUP = 0x0205, WM_NCRBUTTONUP = 0x00A5, WM_MOUSEACTIVATE = 0x0021, MA_NOACTIVATE = 3;
@@ -166,6 +166,8 @@ internal static class Native
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern bool Shell_NotifyIconW(uint dwMessage, ref NOTIFYICONDATAW lpData);
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
+    public const uint IMAGE_ICON = 1;
+    [DllImport("user32.dll")] public static extern IntPtr LoadImageW(IntPtr hInst, IntPtr name, uint type, int cx, int cy, uint flags);
 
     [DllImport("user32.dll")] public static extern bool EnableWindow(IntPtr hwnd, bool enable);
     [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hwnd);

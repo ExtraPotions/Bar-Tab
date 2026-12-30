@@ -118,7 +118,7 @@ internal static class StripRenderer
                 DrawingUtils.DrawAppMark(g, new RectangleF(
                     cell.Bounds.X + (cell.Bounds.Width - markSz) / 2f,
                     (height - markSz) / 2f,
-                    markSz, markSz), light, muted: true);
+                    markSz, markSz), muted: true);
                 continue;
             }
 

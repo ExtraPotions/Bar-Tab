@@ -1,6 +1,3 @@
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
 namespace BarTab;
@@ -10,6 +7,7 @@ internal sealed class TrayIcon : IDisposable
 {
     public const uint CallbackMessage = 0x8010; // WM_APP + 16
     private const uint IconId = 1;
+    private const int AppIconResource = 32512; // the icon group ApplicationIcon (assets/BarTab.ico) gets in the exe
 
     private readonly IntPtr _ownerHwnd;
     private IntPtr _hIcon;
@@ -19,39 +17,23 @@ internal sealed class TrayIcon : IDisposable
 
     public bool IsVisible => _added;
 
-    public void SetVisible(bool visible, bool light)
+    public void SetVisible(bool visible)
     {
         if (visible == _added) return;
-        if (visible) Add(light);
+        if (visible) Add();
         else Remove();
     }
 
-    public void UpdateTheme(bool light)
-    {
-        if (!_added) return;
-        IntPtr next = CreateTrayHIcon(light);
-        var data = MakeData(next);
-        if (Native.Shell_NotifyIconW(Native.NIM_MODIFY, ref data))
-        {
-            if (_hIcon != IntPtr.Zero) Native.DestroyIcon(_hIcon);
-            _hIcon = next;
-        }
-        else if (next != IntPtr.Zero)
-        {
-            Native.DestroyIcon(next);
-        }
-    }
-
-    public void ReAddAfterExplorerRestart(bool light)
+    public void ReAddAfterExplorerRestart()
     {
         if (!_added) return;
         _added = false;
-        Add(light);
+        Add();
     }
 
-    private void Add(bool light)
+    private void Add()
     {
-        if (_hIcon == IntPtr.Zero) _hIcon = CreateTrayHIcon(light);
+        if (_hIcon == IntPtr.Zero) _hIcon = CreateTrayHIcon();
         var data = MakeData(_hIcon);
         _added = Native.Shell_NotifyIconW(Native.NIM_ADD, ref data);
     }
@@ -80,22 +62,10 @@ internal sealed class TrayIcon : IDisposable
         szTip = "Bar Tab",
     };
 
-    private static IntPtr CreateTrayHIcon(bool light)
-    {
-        using var bmp = new Bitmap(32, 32, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(bmp))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.Clear(Color.Transparent);
-            Color bg = light ? Color.FromArgb(242, 242, 245) : Color.FromArgb(30, 30, 34);
-            Color border = light ? Color.FromArgb(50, 0, 0, 0) : Color.FromArgb(55, 255, 255, 255);
-            DrawingUtils.FillRoundRect(g, new RectangleF(1, 1, 30, 30), 6f, bg);
-            DrawingUtils.DrawRoundRect(g, new RectangleF(1.5f, 1.5f, 29, 29), 6f, border, 1f);
-            DrawingUtils.DrawAppMark(g, new RectangleF(3, 3, 26, 26), light, muted: false);
-        }
-        return bmp.GetHicon();
-    }
+    // Asking for the small-icon size makes Windows pick the matching frame of the ICO instead of scaling one.
+    private static IntPtr CreateTrayHIcon() =>
+        Native.LoadImageW(Native.GetModuleHandleW(null), AppIconResource, Native.IMAGE_ICON,
+            Native.GetSystemMetrics(Native.SM_CXSMICON), Native.GetSystemMetrics(Native.SM_CYSMICON), 0);
 
     public void Dispose()
     {

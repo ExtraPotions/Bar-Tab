@@ -332,7 +332,7 @@ internal sealed class FlyoutPanel : Win32Window
         if (!inSettings)
         {
             float markSz = 18f * scale;
-            DrawingUtils.DrawAppMark(g, new RectangleF(pad, (headerH - markSz) / 2f, markSz, markSz), light, muted: false);
+            DrawingUtils.DrawAppMark(g, new RectangleF(pad, (headerH - markSz) / 2f, markSz, markSz));
             g.DrawString("Bar Tab", titleFont, fgBrush, new RectangleF(pad + markSz + 8 * scale, 0, 140 * scale, headerH), fmtLeft);
         }
         else
