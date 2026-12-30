@@ -18,6 +18,8 @@ internal sealed class UsageManager : IDisposable
     private readonly Dictionary<string, CancellationTokenSource> _inFlight = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WindowAlertTrack> _alertTrack = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _consuming = new(StringComparer.OrdinalIgnoreCase);
+    // Names of the accounts T3 Code last reported, never their readings: one that is turned off here stays in Settings.
+    private readonly Dictionary<string, (ProviderKind Kind, string Name)> _t3Accounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly PaceTracker _pace = new();
     private CancellationTokenSource? _t3InFlight;
     private string? _t3Error;
@@ -45,7 +47,7 @@ internal sealed class UsageManager : IDisposable
                 }
                 else
                 {
-                    var (kind, name) = DescribeKey(key);
+                    var (kind, name) = DescribeLocked(key);
                     list.Add(new ProviderSnapshot(
                         key, kind, name, null, settings.UseT3CodeSource && IsT3NativeKind(kind) ? "T3 Code" : "CLI",
                         Array.Empty<QuotaWindow>(), null, null,
@@ -68,7 +70,7 @@ internal sealed class UsageManager : IDisposable
                 .Select(k =>
                 {
                     if (_snapshots.TryGetValue(k, out var s)) return (s.Key, s.Kind, s.Name);
-                    var (kind, name) = DescribeKey(k);
+                    var (kind, name) = DescribeLocked(k);
                     return (k, kind, name);
                 })
                 .OrderBy(x => settings.OrderIndex(x.Item1))
@@ -97,12 +99,15 @@ internal sealed class UsageManager : IDisposable
             if (!keys.Contains(opt, StringComparer.OrdinalIgnoreCase))
                 keys.Add(opt);
 
-        foreach (string k in _snapshots.Keys)
+        foreach (string k in _t3Accounts.Keys.Concat(_snapshots.Keys))
             if (!keys.Contains(k, StringComparer.OrdinalIgnoreCase))
                 keys.Add(k);
 
         return keys;
     }
+
+    private (ProviderKind Kind, string Name) DescribeLocked(string key) =>
+        _t3Accounts.TryGetValue(key, out var account) ? account : DescribeKey(key);
 
     public static (ProviderKind Kind, string Name) DescribeKey(string key)
     {
@@ -338,9 +343,15 @@ internal sealed class UsageManager : IDisposable
                 if (allowAlerts && snap.HasValidReading) EvaluateAlertsLocked(next, settings, alerts, autoConsumeKeys);
             }
 
-            // Switched off or removed in T3 Code. An answer without any account means it is still starting.
-            foreach (var gone in t3Only.Where(s => res.Snapshots.Count > 0 && !covered.Contains(s.Key)))
-                _snapshots.Remove(gone.Key);
+            // An answer without any account means T3 Code is still starting.
+            if (res.Snapshots.Count > 0)
+            {
+                _t3Accounts.Clear();
+                foreach (var s in res.Snapshots) _t3Accounts[s.Key] = (s.Kind, s.Name);
+                // Switched off or removed in T3 Code.
+                foreach (var gone in t3Only.Where(s => !covered.Contains(s.Key)))
+                    _snapshots.Remove(gone.Key);
+            }
         }
         else
         {

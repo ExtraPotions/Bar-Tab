@@ -266,6 +266,30 @@ Test("T3 Code: accounts Bar Tab can read itself fall back to their CLI when T3 C
     AssertEqual("codex:plus", Covered(T3Codex2(t3Failed)), "no Codex figures at all, so the CLI reads the default one");
 });
 
+Test("T3 Code: an account that is turned off stays in Settings under its name and can be turned on again", () =>
+{
+    using var usage = new UsageManager();
+    var settings = new Settings { UseT3CodeSource = true, MultiAccountCodex = false };
+    void Answer(params string[] accounts) =>
+        usage.ApplyT3Locked(T3Answer(accounts), settings, false, new List<UsageAlert>(), new List<string>());
+    string InSettings() => usage.GetConfigurableProviders(settings).FirstOrDefault(x => x.Key == "codex:plus").Name ?? "not listed";
+    string OnScreen() => usage.GetOrderedSnapshots(settings).FirstOrDefault(x => x.Key == "codex:plus") is { } s
+        ? $"{s.Name} {(s.HasValidReading ? s.Windows[0].UsedPercent : "waiting")}" : "no";
+
+    Answer(t3Codex1, T3Codex2(t3Good));
+    settings.SetEnabled("codex:plus", false);
+    usage.DropProvider("codex:plus");
+    AssertEqual("Codex 2 - Plus, no", $"{InSettings()}, {OnScreen()}", "just turned off");
+    Answer(t3Codex1, T3Codex2(t3Good));
+    AssertEqual("Codex 2 - Plus, no", $"{InSettings()}, {OnScreen()}", "still off after the next check");
+    settings.SetEnabled("codex:plus", true);
+    AssertEqual("Codex 2 - Plus waiting", OnScreen(), "just turned on");
+    Answer(t3Codex1, T3Codex2(t3Good));
+    AssertEqual("Codex 2 - Plus 19", OnScreen(), "on again");
+    Answer(t3Codex1);
+    AssertEqual("not listed, no", $"{InSettings()}, {OnScreen()}", "removed in T3 Code");
+});
+
 // ---- Models & Missing-Never-Means-Zero ----
 
 Test("ProviderSnapshot: failure preserves last valid reading marked stale", () =>
