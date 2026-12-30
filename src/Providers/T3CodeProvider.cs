@@ -28,7 +28,7 @@ internal static class T3CodeProvider
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".t3-quota", "token");
     }
 
-    public static async Task<T3ReadResult> ReadAsync(bool forceRefresh, CancellationToken ct)
+    public static async Task<T3ReadResult> ReadAsync(bool forceRefresh, CancellationToken ct, int answerMs = 25_000)
     {
         int port;
         try
@@ -73,17 +73,20 @@ internal static class T3CodeProvider
             return new T3ReadResult(false, "T3 ticket invalid", new());
         }
 
-        return await Task.Run(() => RunRpcSession(port, ticket, forceRefresh, ct), ct).ConfigureAwait(false);
+        return await Task.Run(() => RunRpcSession(port, ticket, forceRefresh, answerMs, ct), ct).ConfigureAwait(false);
     }
 
-    private static T3ReadResult RunRpcSession(int port, string ticket, bool forceRefresh, CancellationToken ct)
+    private static T3ReadResult RunRpcSession(int port, string ticket, bool forceRefresh, int answerMs, CancellationToken ct)
     {
         string pathAndQuery = $"/ws?orchestrationProtocol=2&wsTicket={Uri.EscapeDataString(ticket)}";
         using var ws = NativeHttp.NativeWebSocket.Connect("127.0.0.1", port, pathAndQuery, secure: false, timeoutMs: 25000);
         if (ws is null)
             return new T3ReadResult(false, "T3 Code connection failed", new());
 
-        using var reg = ct.Register(() => { try { ws.Close(); } catch { } });
+        // Windows' own timeout doesn't cover an open WebSocket, so a T3 Code that hangs would be waited for forever.
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(answerMs);
+        using var reg = limit.Token.Register(() => { try { ws.Close(); } catch { } });
         try
         {
             int nextId = 1;
@@ -92,7 +95,7 @@ internal static class T3CodeProvider
 
             using var configDoc = RpcCall(ws, nextId++, "server.getConfig", "{}");
             if (configDoc is null)
-                return new T3ReadResult(false, "T3 config unavailable", new());
+                return new T3ReadResult(false, limit.IsCancellationRequested ? "T3 Code timed out" : "T3 config unavailable", new());
 
             var snapshots = ParseConfig(configDoc.RootElement, DateTimeOffset.UtcNow);
             return new T3ReadResult(true, null, snapshots);

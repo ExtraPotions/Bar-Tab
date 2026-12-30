@@ -20,6 +20,7 @@ internal static class NativeHttp
     private const uint WINHTTP_QUERY_STATUS_CODE = 19;
     private const uint WINHTTP_QUERY_FLAG_NUMBER = 0x20000000;
     private const uint WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET = 114;
+    private const uint WINHTTP_OPTION_WEB_SOCKET_CLOSE_TIMEOUT = 115;
     private const int ERROR_WINHTTP_TIMEOUT = 12002;
 
     private const int WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE = 2;
@@ -179,6 +180,10 @@ internal static class NativeHttp
                 request = IntPtr.Zero;
                 if (ws == IntPtr.Zero) return null;
 
+                // Close waits for the server's goodbye. A hanging one would hold it, and whoever called it, for 10 seconds.
+                uint closeMs = 500;
+                WinHttpSetOption(ws, WINHTTP_OPTION_WEB_SOCKET_CLOSE_TIMEOUT, ref closeMs, sizeof(uint));
+
                 var sock = new NativeWebSocket { _session = session, _connect = connect, _ws = ws };
                 session = connect = ws = IntPtr.Zero;
                 return sock;
@@ -266,6 +271,9 @@ internal static class NativeHttp
 
     [DllImport("winhttp.dll", SetLastError = true)]
     private static extern bool WinHttpSetOption(IntPtr handle, uint option, IntPtr buffer, uint bufferLength);
+
+    [DllImport("winhttp.dll", SetLastError = true)]
+    private static extern bool WinHttpSetOption(IntPtr handle, uint option, ref uint value, uint length);
 
     [DllImport("winhttp.dll", SetLastError = true)]
     private static extern IntPtr WinHttpWebSocketCompleteUpgrade(IntPtr request, IntPtr context);

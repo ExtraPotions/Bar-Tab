@@ -309,6 +309,45 @@ Test("T3 Code: switching the source off removes everything that came from it", (
         .Where(x => x.Kind is ProviderKind.Codex or ProviderKind.GrokBuild).Select(x => x.Name)), "Settings lists what is left");
 });
 
+Test("T3 Code: a check gives up when T3 Code opens the connection and then hangs", () =>
+{
+    string home = Path.Combine(Path.GetTempPath(), $"bartab-tests-{Environment.ProcessId}");
+    using var server = new System.Net.HttpListener();
+    var before = (Environment.GetEnvironmentVariable("T3CODE_HOME"), Environment.GetEnvironmentVariable("T3_QUOTA_TOKEN_FILE"));
+    try
+    {
+        int port;
+        using (var free = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
+        {
+            free.Start();
+            port = ((System.Net.IPEndPoint)free.LocalEndpoint).Port;
+        }
+        server.Prefixes.Add($"http://127.0.0.1:{port}/");
+        server.Start();
+        _ = Task.Run(async () =>
+        {
+            var ticket = await server.GetContextAsync();
+            ticket.Response.Close(System.Text.Encoding.UTF8.GetBytes("""{"ticket":"t"}"""), willBlock: true);
+            await (await server.GetContextAsync()).AcceptWebSocketAsync(null); // and never a word after that
+        });
+        Directory.CreateDirectory(Path.Combine(home, "userdata"));
+        File.WriteAllText(Path.Combine(home, "userdata", "server-runtime.json"), $$"""{"port":{{port}}}""");
+        File.WriteAllText(Path.Combine(home, "token"), "test");
+        Environment.SetEnvironmentVariable("T3CODE_HOME", home);
+        Environment.SetEnvironmentVariable("T3_QUOTA_TOKEN_FILE", Path.Combine(home, "token"));
+
+        var check = T3CodeProvider.ReadAsync(forceRefresh: true, CancellationToken.None, answerMs: 300);
+        Assert(check.Wait(5_000), "still waiting after 5 s");
+        AssertEqual("T3 Code timed out", check.Result.Error, "reason");
+    }
+    finally
+    {
+        Environment.SetEnvironmentVariable("T3CODE_HOME", before.Item1);
+        Environment.SetEnvironmentVariable("T3_QUOTA_TOKEN_FILE", before.Item2);
+        if (Directory.Exists(home)) Directory.Delete(home, recursive: true);
+    }
+});
+
 // ---- Models & Missing-Never-Means-Zero ----
 
 Test("ProviderSnapshot: failure preserves last valid reading marked stale", () =>
