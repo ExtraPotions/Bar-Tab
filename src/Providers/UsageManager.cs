@@ -225,9 +225,22 @@ internal sealed class UsageManager : IDisposable
     public Task RefreshAllAsync(Settings settings, bool force, bool allowAlerts)
     {
         if (_disposed) return Task.CompletedTask;
-        return settings.UseT3CodeSource
-            ? RefreshWithT3FallbackAsync(settings, force, allowAlerts)
-            : RefreshStandaloneAsync(settings, force, allowAlerts);
+        if (settings.UseT3CodeSource) return RefreshWithT3FallbackAsync(settings, force, allowAlerts);
+        ForgetT3();
+        return RefreshStandaloneAsync(settings, force, allowAlerts);
+    }
+
+    // With T3 Code off as the source, nothing that came from it is read any more, so none of it stays on screen.
+    private void ForgetT3()
+    {
+        List<string> fromT3;
+        lock (_gate)
+        {
+            fromT3 = _snapshots.Values.Where(s => s.Source == "T3 Code").Select(s => s.Key).ToList();
+            _t3Accounts.Clear();
+            _t3Error = null;
+        }
+        foreach (string key in fromT3) DropProvider(key);
     }
 
     // Asks T3 Code alone, without running any CLI, so it can be tried often until it answers.
@@ -279,6 +292,8 @@ internal sealed class UsageManager : IDisposable
 
                     lock (_gate)
                     {
+                        if (!settings.UseT3CodeSource) return; // switched off while T3 Code was answering
+
                         // T3 Code answers an unforced read from its cache. The first time an account has no figures
                         // there, have T3 Code check it now instead of leaving it empty until the next refresh.
                         recheck = !force && res.Snapshots.Any(s =>

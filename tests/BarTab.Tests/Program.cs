@@ -290,6 +290,25 @@ Test("T3 Code: an account that is turned off stays in Settings under its name an
     AssertEqual("not listed, no", $"{InSettings()}, {OnScreen()}", "removed in T3 Code");
 });
 
+Test("T3 Code: switching the source off removes everything that came from it", () =>
+{
+    using var usage = new UsageManager();
+    var settings = new Settings { UseT3CodeSource = true, MultiAccountCodex = false };
+    usage.ApplyT3Locked(T3Answer(t3Codex1, T3Codex2(t3Good),
+        $$"""{"driver":"cursor","instanceId":"cursor","displayName":"Grok Build","enabled":true,"usageLimits":{{t3Good}}}"""),
+        settings, false, new List<UsageAlert>(), new List<string>());
+    // Everything Bar Tab could read itself is off, so this runs no CLI.
+    foreach (string key in new[] { "claude", "cursor", "antigravity" }) settings.SetEnabled(key, false);
+    AssertEqual("codex, codex:plus, grokbuild", string.Join(", ", usage.GetOrderedSnapshots(settings).Select(s => s.Key).Order()), "on");
+
+    settings.UseT3CodeSource = false;
+    settings.SetEnabled("codex", false);
+    usage.RefreshAllAsync(settings, force: true, allowAlerts: false).GetAwaiter().GetResult();
+    AssertEqual("", string.Join(", ", usage.GetOrderedSnapshots(settings).Select(s => s.Key)), "off");
+    AssertEqual("Codex", string.Join(", ", usage.GetConfigurableProviders(settings)
+        .Where(x => x.Kind is ProviderKind.Codex or ProviderKind.GrokBuild).Select(x => x.Name)), "Settings lists what is left");
+});
+
 // ---- Models & Missing-Never-Means-Zero ----
 
 Test("ProviderSnapshot: failure preserves last valid reading marked stale", () =>
