@@ -504,13 +504,6 @@ internal sealed class FlyoutPanel : Win32Window
             return;
         }
 
-        var dupIndex = new int[state.Snapshots.Count];
-        foreach (var grp in state.Snapshots.Select((p, i) => (p.Kind, i)).GroupBy(x => x.Kind).Where(x => x.Count() > 1))
-        {
-            int n = 1;
-            foreach (var (_, i) in grp) dupIndex[i] = n++;
-        }
-
         Color trackCol = light ? Color.FromArgb(24, 0, 0, 0) : Color.FromArgb(36, 255, 255, 255);
         Color badgeBg = light ? Color.FromArgb(14, 0, 0, 0) : Color.FromArgb(24, 255, 255, 255);
         Color staleColor = light ? Color.FromArgb(157, 93, 0) : Color.FromArgb(252, 225, 0);

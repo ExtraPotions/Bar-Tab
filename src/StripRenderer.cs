@@ -82,7 +82,7 @@ internal static class StripRenderer
         Color fg = light ? Color.FromArgb(26, 26, 26) : Color.White;
         using var measure = NewCtx(pg, s, light, magnitude, settings, fg);
 
-        var badges = ComputeDuplicateIndices(providers);
+        var badges = AccountNumbers(providers);
         var cells = providers.Count == 0
             ? new List<StripCell> { new(new Rectangle(0, 0, (int)MathF.Round(34f * s), height), null) }
             : layout == StripLayout.Stacked
@@ -324,14 +324,30 @@ internal static class StripRenderer
         c.G.DrawString(badge.ToString(), c.TextFont(px), brush, new RectangleF(x, baselineY - px, px * 2f, px * 1.3f), c.Left);
     }
 
-    private static int[] ComputeDuplicateIndices(IReadOnlyList<ProviderSnapshot> providers)
+    // The small number that tells accounts of one provider apart: the one in the account's name ("Codex 2 - Plus"),
+    // else the lowest free one with the default account first. Reordering the strip doesn't change it.
+    internal static int[] AccountNumbers(IReadOnlyList<ProviderSnapshot> providers)
     {
         var result = new int[providers.Count];
-        foreach (var group in providers.Select((p, i) => (p.Kind, i)).GroupBy(x => x.Kind).Where(g => g.Count() > 1))
+        foreach (var group in providers.Select((p, i) => (p, i)).GroupBy(x => x.p.Kind).Where(g => g.Count() > 1))
         {
-            int n = 1;
-            foreach (var (_, i) in group) result[i] = n++;
+            var accounts = group.OrderBy(x => x.p.Key, StringComparer.OrdinalIgnoreCase).ToList();
+            var taken = new HashSet<int>();
+            foreach (var (p, i) in accounts)
+                if (NumberInName(p.Name) is int own && taken.Add(own)) result[i] = own;
+            int next = 1;
+            foreach (var (_, i) in accounts.Where(x => result[x.i] == 0))
+            {
+                while (!taken.Add(next)) next++;
+                result[i] = next;
+            }
         }
         return result;
     }
+
+    // A digit standing on its own, so "Codex 2 - Plus" and "Codex (2)" count and "GPT-5" doesn't.
+    private static int? NumberInName(string name) =>
+        name.Split(' ', '(', ')', '#', ':', ',').FirstOrDefault(w => w.Length == 1 && w[0] is >= '1' and <= '9') is string digit
+            ? digit[0] - '0'
+            : null;
 }

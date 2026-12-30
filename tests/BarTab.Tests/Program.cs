@@ -447,6 +447,20 @@ Test("Renderers: all 4 styles x 2 layouts and all 4 flyout tabs render cleanly",
     }
 });
 
+Test("Strip: account numbers follow the account, not its place", () =>
+{
+    ProviderSnapshot Account(string key, string name) => new(key, key.StartsWith("codex") ? ProviderKind.Codex : ProviderKind.Claude,
+        name, null, "T3 Code", Array.Empty<QuotaWindow>(), null, null);
+    string Numbers(params (string Key, string Name)[] shown) =>
+        string.Join(" ", StripRenderer.AccountNumbers(shown.Select(x => Account(x.Key, x.Name)).ToList()));
+
+    AssertEqual("2 0 1", Numbers(("codex:plus", "Codex 2 - Plus"), ("claude", "Claude"), ("codex", "Codex 1 - Pro")), "numbers from the names");
+    AssertEqual("3 2 1", Numbers(("codex:plus", "Codex (Plus)"), ("codex:acct2", "Codex (2)"), ("codex", "Codex")), "CLI names, default first");
+    AssertEqual("1 2", Numbers(("codex", "Codex"), ("codex:plus", "Codex (Plus)")), "and in the other order");
+    AssertEqual("1 2", Numbers(("codex:b", "GPT-5 b 2"), ("codex:a", "GPT-5 a 2")), "a number is never shown twice");
+    AssertEqual("0 0", Numbers(("codex:plus", "Codex 2 - Plus"), ("claude", "Claude")), "one account of each needs none");
+});
+
 Test("App mark: receipt with a pink rim, plum body and white bars, grey when muted", () =>
 {
     // In a 128 px box the mark uses assets/icon.svg's units: box px = 0.795 * svg unit - 15.5.
