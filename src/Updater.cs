@@ -66,7 +66,11 @@ internal static class Updater
     {
         string? exe = Environment.ProcessPath;
         if (string.IsNullOrEmpty(exe)) return;
-        try { if (File.Exists(exe + ".old")) File.Delete(exe + ".old"); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        // The previous copy frees the mutex just before its process ends, and its exe stays locked until then.
+        for (int i = 0; i < 10 && File.Exists(exe + ".old"); i++)
+        {
+            try { File.Delete(exe + ".old"); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(100); }
+        }
     }
 }
