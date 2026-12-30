@@ -191,8 +191,10 @@ internal static class ClaudeProvider
                         modelName = GetString(mo, "display_name");
                     string baseLabel = kindName switch
                     {
-                        "five_hour" => "5-hour",
-                        "seven_day" => "Weekly",
+                        // limits[] repeats five_hour, seven_day and model_scoped under these kinds; the shared label drops them.
+                        "five_hour" or "session" => "5-hour",
+                        "seven_day" or "weekly_all" => "Weekly",
+                        "weekly_scoped" when !string.IsNullOrWhiteSpace(modelName) => "Weekly",
                         _ => kindName,
                     };
                     string label = string.IsNullOrWhiteSpace(modelName) ? baseLabel : $"{baseLabel} · {modelName}";
