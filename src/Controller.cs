@@ -138,6 +138,8 @@ internal sealed class Controller : Win32Window, IDisposable
         RECT tb = default;
         if (primary is not null) Native.GetWindowRect(primary.Handle, out tb);
         Native.GetCursorPos(out POINT pt);
+        // Opened by keyboard, touch or an accessibility tool, the pointer isn't on the icon.
+        if (_tray.TryGetRect(out RECT icon)) pt = new POINT { X = (icon.Left + icon.Right) / 2, Y = icon.Top };
         var probe = tb.Height > 0 ? tb : new RECT { Left = pt.X, Top = pt.Y, Right = pt.X + 1, Bottom = pt.Y + 1 };
         var screen = Monitors.Bounds(probe);
         float scale = tb.Height > 0 ? MathF.Max(1f, tb.Height / 48f) : 1f;

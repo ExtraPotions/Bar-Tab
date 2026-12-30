@@ -24,6 +24,18 @@ internal sealed class TrayIcon : IDisposable
         else Remove();
     }
 
+    // Where Windows shows the icon, or the overflow arrow while it is hidden there.
+    public bool TryGetRect(out RECT rect)
+    {
+        var id = new NOTIFYICONIDENTIFIER
+        {
+            cbSize = (uint)Marshal.SizeOf<NOTIFYICONIDENTIFIER>(),
+            hWnd = _ownerHwnd,
+            uID = IconId,
+        };
+        return Native.Shell_NotifyIconGetRect(ref id, out rect) == 0;
+    }
+
     public void ReAddAfterExplorerRestart()
     {
         if (!_added) return;

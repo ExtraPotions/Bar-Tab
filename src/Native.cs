@@ -84,6 +84,15 @@ internal struct MONITORINFOEXW
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device;
 }
 
+[StructLayout(LayoutKind.Sequential)]
+internal struct NOTIFYICONIDENTIFIER
+{
+    public uint cbSize;
+    public IntPtr hWnd;
+    public uint uID;
+    public Guid guidItem;
+}
+
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
 internal struct NOTIFYICONDATAW
 {
@@ -165,6 +174,7 @@ internal static class Native
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern bool Shell_NotifyIconW(uint dwMessage, ref NOTIFYICONDATAW lpData);
+    [DllImport("shell32.dll")] public static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER identifier, out RECT iconLocation);
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
     public const uint IMAGE_ICON = 1;
     [DllImport("user32.dll")] public static extern IntPtr LoadImageW(IntPtr hInst, IntPtr name, uint type, int cx, int cy, uint flags);
