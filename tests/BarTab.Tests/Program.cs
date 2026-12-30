@@ -311,6 +311,13 @@ Test("Formatters: Short vs Detailed countdowns and Left vs Used labels", () =>
     AssertEqual(null, Formatters.FormatResetLine(unused, now, CountdownStyle.Detailed));
 });
 
+Test("Formatters: a banked Claude reset says it is used in Claude Code; Codex keeps its own button", () =>
+{
+    var expires = new DateTimeOffset(new DateTime(2027, 1, 3, 12, 0, 0, DateTimeKind.Local));
+    AssertEqual("1 reset available in Claude Code · exp Jan 3", Formatters.FormatBankedResets(new BankedResets(1, expires), ProviderKind.Claude));
+    AssertEqual("2 resets available", Formatters.FormatBankedResets(new BankedResets(2, null, CanConsume: true), ProviderKind.Codex));
+});
+
 // ---- Settings ----
 
 Test("Settings: optional providers default off, core default on, and JSON round-trips", () =>

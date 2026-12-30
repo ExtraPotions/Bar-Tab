@@ -64,7 +64,7 @@ internal static class Program
                 Console.WriteLine($"  {w.Label,-32} {pct,-12} {reset ?? ""}");
             }
             if (s.BankedResets is BankedResets b)
-                Console.WriteLine($"  {Formatters.FormatBankedResets(b)}");
+                Console.WriteLine($"  {Formatters.FormatBankedResets(b, s.Kind)}");
         }
         foreach (var t in TaskbarLocator.Enumerate())
             Console.WriteLine($"taskbar {t.DeviceName}{(t.IsPrimary ? " (main)" : "")}  anchor {TaskbarLocator.Locate(t.Handle)}");

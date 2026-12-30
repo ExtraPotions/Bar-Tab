@@ -645,7 +645,7 @@ internal sealed class FlyoutPanel : Win32Window
                         bool consuming = canUse && (state.IsConsumingReset?.Invoke(snap.Key) ?? false);
 
                         float textW = canUse ? cw - (confirming ? 124 * s : 76 * s) : cw;
-                        g.DrawString(Formatters.FormatBankedResets(banked), regular11, mutedBrush,
+                        g.DrawString(Formatters.FormatBankedResets(banked, snap.Kind), regular11, mutedBrush,
                             new RectangleF(cx, cy, textW, rowHeight), fmtLeft);
 
                         if (consuming)

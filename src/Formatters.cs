@@ -115,9 +115,11 @@ internal static class Formatters
         return $"{(int)age.TotalDays}d ago";
     }
 
-    public static string FormatBankedResets(BankedResets banked)
+    public static string FormatBankedResets(BankedResets banked, ProviderKind kind)
     {
         string noun = banked.AvailableCount == 1 ? "reset available" : "resets available";
+        // Bar Tab can't use Claude's, so the line says where they are used.
+        if (kind == ProviderKind.Claude) noun += " in Claude Code";
         if (banked.NextExpiresAt is DateTimeOffset exp)
         {
             var local = exp.ToLocalTime();

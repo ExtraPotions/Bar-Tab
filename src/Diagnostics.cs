@@ -34,7 +34,7 @@ internal static class Diagnostics
                 sb.AppendLine($"  {w.Label}: {Formatters.FormatPercentNumber(w.ClampedUsed)} used, {reset.ToLowerInvariant()}{runsOut}");
             }
             if (s.BankedResets is BankedResets b)
-                sb.AppendLine($"  {Formatters.FormatBankedResets(b)}");
+                sb.AppendLine($"  {Formatters.FormatBankedResets(b, s.Kind)}");
         }
         return sb.ToString().TrimEnd();
     }
