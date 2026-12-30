@@ -76,48 +76,50 @@ internal static class Program
     // and Settings tabs (General, Providers, Alerts) for visual inspection and docs.
     private static int Render(string path)
     {
-        var now = new DateTimeOffset(2026, 12, 15, 1, 0, 0, TimeSpan.Zero);
+        // Invented accounts and figures, at a fixed local time so the sheet looks the same in every time zone.
+        var noon = new DateTime(2027, 2, 3, 12, 0, 0);
+        var now = new DateTimeOffset(noon, TimeZoneInfo.Local.GetUtcOffset(noon));
         var sample = new List<ProviderSnapshot>
         {
-            new("claude", ProviderKind.Claude, "Claude", "Ultra", "CLI",
+            new("claude", ProviderKind.Claude, "Claude", "Pro", "CLI",
                 new[]
                 {
-                    new QuotaWindow("seven_day", "Weekly", 9, now.AddDays(6).AddHours(15)),
-                    new QuotaWindow("fable", "Weekly · Fable", 11, now.AddDays(6).AddHours(15)),
+                    new QuotaWindow("five_hour", "5-hour", 20, now.AddHours(2).AddMinutes(30)),
+                    new QuotaWindow("seven_day", "Weekly", 35, now.AddDays(3).AddHours(21)),
+                    new QuotaWindow("fable", "Weekly · Fable", 45, now.AddDays(3).AddHours(21)),
                 },
                 null, now.AddMinutes(-2)),
-            new("codex", ProviderKind.Codex, "Codex 1 - Pro", "Pro", "CLI",
+            new("codex", ProviderKind.Codex, "Codex", "Plus", "CLI",
                 new[]
                 {
-                    new QuotaWindow("weekly", "Weekly", 6, now.AddDays(6).AddHours(21)),
+                    new QuotaWindow("weekly", "Weekly", 10, now.AddDays(5).AddHours(6)),
                 },
                 null, now.AddSeconds(-15)),
-            new("codex:plus", ProviderKind.Codex, "Codex 2 - Plus", "Plus", "CLI",
+            new("codex:work", ProviderKind.Codex, "Codex (work)", "Business", "CLI",
                 new[]
                 {
-                    new QuotaWindow("5h", "5-hour", 0, now.AddHours(4).AddMinutes(55)),
-                    new QuotaWindow("weekly", "Weekly", 51, now.AddDays(4).AddHours(4), RunsOutAt: now.AddDays(2).AddHours(3)),
+                    new QuotaWindow("5h", "5-hour", 5, now.AddHours(4)),
+                    new QuotaWindow("weekly", "Weekly", 60, now.AddDays(4).AddHours(2), RunsOutAt: now.AddDays(2)),
                 },
-                new BankedResets(1, now.AddDays(11), CanConsume: true), now.AddSeconds(-15)),
+                new BankedResets(1, now.AddDays(12), CanConsume: true), now.AddSeconds(-15)),
             new("copilot", ProviderKind.Copilot, "GitHub Copilot", "Pro", "gh CLI",
                 new[]
                 {
-                    new QuotaWindow("chat", "Chat", 12, now.AddDays(16)),
-                    new QuotaWindow("completions", "Completions", 4, now.AddDays(16)),
+                    new QuotaWindow("chat", "Chat", 25, now.AddDays(26)),
+                    new QuotaWindow("completions", "Completions", 5, now.AddDays(26)),
                 },
                 null, now.AddMinutes(-1)),
-            new("antigravity", ProviderKind.Antigravity, "Antigravity", null, "T3 Code",
+            new("antigravity", ProviderKind.Antigravity, "Antigravity", null, "CLI",
                 new[]
                 {
-                    new QuotaWindow("gemini_5h", "Gemini · 5-hour", 0, now.AddHours(4).AddMinutes(50)),
-                    new QuotaWindow("gemini_w", "Gemini · Weekly", 49.1, now.AddDays(4).AddHours(20)),
-                    new QuotaWindow("3p_w", "Claude & GPT · Weekly", 78.8, now.AddDays(4).AddHours(2)),
+                    new QuotaWindow("gemini_w", "Gemini · Weekly", 30, now.AddDays(6).AddHours(1)),
+                    new QuotaWindow("3p_w", "Claude & GPT · Weekly", 85, now.AddDays(1).AddHours(5)),
                 },
                 null, now.AddMinutes(-3)),
-            new("cursor", ProviderKind.Cursor, "Cursor", "Pro", "Local session",
+            new("openrouter", ProviderKind.OpenRouter, "OpenRouter", "Pay-as-you-go", "API key",
                 new[]
                 {
-                    new QuotaWindow("cursor_auto", "Cursor Models", 34, now.AddDays(5).AddHours(12)),
+                    new QuotaWindow("credits", "Credits ($7.00 left)", 30, null),
                 },
                 null, now.AddMinutes(-24), ProviderFailureKind.Offline, "Offline", IsStale: true),
         };
@@ -125,16 +127,14 @@ internal static class Program
         var configurable = new List<(string, ProviderKind, string)>
         {
             ("claude", ProviderKind.Claude, "Claude"),
-            ("codex", ProviderKind.Codex, "Codex 1 - Pro"),
-            ("codex:plus", ProviderKind.Codex, "Codex 2 - Plus"),
+            ("codex", ProviderKind.Codex, "Codex"),
+            ("codex:work", ProviderKind.Codex, "Codex (work)"),
             ("copilot", ProviderKind.Copilot, "GitHub Copilot"),
             ("antigravity", ProviderKind.Antigravity, "Antigravity"),
-            ("cursor", ProviderKind.Cursor, "Cursor"),
-            ("gemini", ProviderKind.Gemini, "Gemini CLI"),
+            ("openrouter", ProviderKind.OpenRouter, "OpenRouter"),
             ("ollama", ProviderKind.Ollama, "Ollama"),
             ("amp", ProviderKind.Amp, "Amp"),
             ("kiro", ProviderKind.Kiro, "Kiro"),
-            ("openrouter", ProviderKind.OpenRouter, "OpenRouter"),
             ("zai", ProviderKind.Zai, "Z.ai"),
             ("opencode", ProviderKind.OpenCode, "OpenCode"),
         };
@@ -158,6 +158,7 @@ internal static class Program
             AlertReset = true,
         };
         settings.SetEnabled("copilot", true);
+        settings.SetEnabled("openrouter", true);
         settings.SetSelectedBucket("antigravity", "gemini_w");
 
         const float scale = 1.5f;

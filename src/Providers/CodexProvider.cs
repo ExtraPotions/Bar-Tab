@@ -298,7 +298,7 @@ internal static class CodexProvider
         var profiles = DiscoverProfiles(true);
         var exact = profiles.FirstOrDefault(p => string.Equals(p.Key, providerKey, StringComparison.OrdinalIgnoreCase));
         if (exact is not null) return exact.CodexHome;
-        // T3 Code uses e.g. "codex:plus" while local folder is "~/.codex-acct2": fall back to first secondary profile.
+        // T3 Code names accounts itself, so its key may match no folder here: fall back to the first secondary profile.
         return profiles.Skip(1).FirstOrDefault()?.CodexHome;
     }
 

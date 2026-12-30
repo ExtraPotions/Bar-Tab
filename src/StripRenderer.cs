@@ -324,7 +324,7 @@ internal static class StripRenderer
         c.G.DrawString(badge.ToString(), c.TextFont(px), brush, new RectangleF(x, baselineY - px, px * 2f, px * 1.3f), c.Left);
     }
 
-    // The small number that tells accounts of one provider apart: the one in the account's name ("Codex 2 - Plus"),
+    // The small number that tells accounts of one provider apart: the one in the account's name ("Codex 2 - Work"),
     // else the lowest free one with the default account first. Reordering the strip doesn't change it.
     internal static int[] AccountNumbers(IReadOnlyList<ProviderSnapshot> providers)
     {
@@ -345,7 +345,7 @@ internal static class StripRenderer
         return result;
     }
 
-    // A digit standing on its own, so "Codex 2 - Plus" and "Codex (2)" count and "GPT-5" doesn't.
+    // A digit standing on its own, so "Codex 2 - Work" and "Codex (2)" count and "GPT-5" doesn't.
     private static int? NumberInName(string name) =>
         name.Split(' ', '(', ')', '#', ':', ',').FirstOrDefault(w => w.Length == 1 && w[0] is >= '1' and <= '9') is string digit
             ? digit[0] - '0'

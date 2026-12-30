@@ -36,19 +36,19 @@ var now = new DateTimeOffset(2026, 12, 15, 1, 0, 0, TimeSpan.Zero);
 Test("Claude: parses seven_day, model_scoped, plan, and cedar_ember banked resets", () =>
 {
     string stdout = """
-        {"type":"control_response","response":{"subtype":"success","request_id":"bartab-init","response":{"account":{"apiProvider":"firstParty","subscriptionType":"Claude Ultra"}}}}
-        {"type":"control_response","response":{"subtype":"success","request_id":"bartab-usage","response":{"subscription_type":"max","rate_limits_available":true,"rate_limits":{"five_hour":null,"seven_day":{"utilization":9,"utilization_precise":8.8,"resets_at":"2026-12-21T16:00:00Z"},"model_scoped":[{"display_name":"Fable","utilization":11,"utilization_precise":10.5,"resets_at":"2026-12-21T16:00:00Z"}],"cedar_ember":{"eligible":true,"grants":[{"id":"g1","resets_left":2,"ends_at":"2026-12-28T00:00:00Z","paused":false,"usable_now":true},{"id":"g2","resets_left":1,"ends_at":"2026-12-01T00:00:00Z","paused":false,"usable_now":true},{"id":"g3","resets_left":3,"ends_at":"2026-12-29T00:00:00Z","paused":true,"usable_now":true}]}}}}}
+        {"type":"control_response","response":{"subtype":"success","request_id":"bartab-init","response":{"account":{"apiProvider":"firstParty","subscriptionType":"Claude Pro"}}}}
+        {"type":"control_response","response":{"subtype":"success","request_id":"bartab-usage","response":{"subscription_type":"max","rate_limits_available":true,"rate_limits":{"five_hour":null,"seven_day":{"utilization":41,"utilization_precise":40.6,"resets_at":"2026-12-18T09:00:00Z"},"model_scoped":[{"display_name":"Fable","utilization":62,"utilization_precise":61.7,"resets_at":"2026-12-18T09:00:00Z"}],"cedar_ember":{"eligible":true,"grants":[{"id":"g1","resets_left":2,"ends_at":"2026-12-28T00:00:00Z","paused":false,"usable_now":true},{"id":"g2","resets_left":1,"ends_at":"2026-12-01T00:00:00Z","paused":false,"usable_now":true},{"id":"g3","resets_left":3,"ends_at":"2026-12-29T00:00:00Z","paused":true,"usable_now":true}]}}}}}
         """;
     var baseSnap = new ProviderSnapshot("claude", ProviderKind.Claude, "Claude", null, "CLI", Array.Empty<QuotaWindow>(), null, null);
     var snap = ClaudeProvider.ParseOutput(baseSnap, stdout, "", now);
 
     Assert(snap.HasValidReading, "expected valid reading");
-    AssertEqual("Ultra", snap.Plan, "plan");
+    AssertEqual("Pro", snap.Plan, "plan");
     AssertEqual(2, snap.Windows.Count, "window count");
     AssertEqual("Weekly", snap.Windows[0].Label);
-    AssertEqual(8.8, snap.Windows[0].UsedPercent);
+    AssertEqual(40.6, snap.Windows[0].UsedPercent);
     AssertEqual("Weekly · Fable", snap.Windows[1].Label);
-    AssertEqual(10.5, snap.Windows[1].UsedPercent);
+    AssertEqual(61.7, snap.Windows[1].UsedPercent);
     Assert(snap.BankedResets is not null, "expected banked resets");
     AssertEqual(2, snap.BankedResets!.AvailableCount, "active non-paused unexpired count");
     AssertEqual(false, snap.BankedResets.CanConsume);
@@ -59,11 +59,11 @@ Test("Claude: limits[] repeats of the named windows are dropped, and a limits-on
     var baseSnap = new ProviderSnapshot("claude", ProviderKind.Claude, "Claude", null, "CLI", Array.Empty<QuotaWindow>(), null, null);
     string Reply(string rateLimits) =>
         $"{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"request_id\":\"bartab-usage\",\"response\":{{\"rate_limits\":{rateLimits}}}}}}}";
-    const string repeats = """[{"kind":"session","percent":15,"scope":null},{"kind":"weekly_all","percent":4,"scope":null},{"kind":"weekly_scoped","percent":0,"scope":{"model":{"display_name":"Fable"}}},{"kind":"weekly_scoped","percent":7,"scope":{"model":null,"surface":"cowork"}}]""";
+    const string repeats = """[{"kind":"session","percent":30,"scope":null},{"kind":"weekly_all","percent":12,"scope":null},{"kind":"weekly_scoped","percent":0,"scope":{"model":{"display_name":"Fable"}}},{"kind":"weekly_scoped","percent":7,"scope":{"model":null,"surface":"cowork"}}]""";
 
-    var both = ClaudeProvider.ParseOutput(baseSnap, Reply($$"""{"five_hour":{"utilization":15,"utilization_precise":14.3},"seven_day":{"utilization":4,"utilization_precise":3.5},"model_scoped":[{"display_name":"Fable","utilization":0}],"limits":{{repeats}}}"""), "", now);
+    var both = ClaudeProvider.ParseOutput(baseSnap, Reply($$"""{"five_hour":{"utilization":30,"utilization_precise":29.6},"seven_day":{"utilization":12,"utilization_precise":11.8},"model_scoped":[{"display_name":"Fable","utilization":0}],"limits":{{repeats}}}"""), "", now);
     AssertEqual("5-hour, Weekly, Weekly · Fable, weekly_scoped", string.Join(", ", both.Windows.Select(w => w.Label)));
-    AssertEqual(14.3, both.Windows[0].UsedPercent, "named window kept, not its repeat");
+    AssertEqual(29.6, both.Windows[0].UsedPercent, "named window kept, not its repeat");
 
     var only = ClaudeProvider.ParseOutput(baseSnap, Reply($$"""{"limits":{{repeats}}}"""), "", now);
     AssertEqual("5-hour, Weekly, Weekly · Fable, weekly_scoped", string.Join(", ", only.Windows.Select(w => w.Label)));
@@ -87,7 +87,7 @@ Test("Codex: parses shortest window first, prolite plan, and consumable banked r
 {
     string stdout = """
         {"id":2,"result":{"account":{"type":"chatgpt","planType":"plus"}}}
-        {"id":3,"result":{"rateLimits":{"limitId":"codex","planType":"prolite","primary":{"usedPercent":51,"windowDurationMins":10080,"resetsAt":1797656604},"secondary":{"usedPercent":0,"windowDurationMins":300,"resetsAt":1797314235}},"rateLimitResetCredits":{"availableCount":1,"credits":[{"id":"cred_1","status":"available","expiresAt":1798264004}]}}}
+        {"id":3,"result":{"rateLimits":{"limitId":"codex","planType":"prolite","primary":{"usedPercent":44,"windowDurationMins":10080,"resetsAt":1797584400},"secondary":{"usedPercent":0,"windowDurationMins":300,"resetsAt":1797310800}},"rateLimitResetCredits":{"availableCount":1,"credits":[{"id":"cred_1","status":"available","expiresAt":1798329600}]}}}
         """;
     var baseSnap = new ProviderSnapshot("codex", ProviderKind.Codex, "Codex", null, "CLI", Array.Empty<QuotaWindow>(), null, null);
     var snap = CodexProvider.ParseOutput(baseSnap, stdout, "", now);
@@ -97,7 +97,7 @@ Test("Codex: parses shortest window first, prolite plan, and consumable banked r
     AssertEqual(2, snap.Windows.Count, "window count");
     AssertEqual("5-hour", snap.Windows[0].Label, "shortest window first");
     AssertEqual("Weekly", snap.Windows[1].Label);
-    AssertEqual(51.0, snap.Windows[1].UsedPercent);
+    AssertEqual(44.0, snap.Windows[1].UsedPercent);
     Assert(snap.BankedResets is not null, "expected banked resets");
     AssertEqual(1, snap.BankedResets!.AvailableCount);
     AssertEqual(true, snap.BankedResets.CanConsume);
@@ -122,10 +122,10 @@ Test("Antigravity: parses groups and hides epoch reset on unused bucket", () =>
         {"status":"SUCCESS","command":{"data":{"groups":[
           {"name":"Gemini","buckets":[
             {"id":"gemini-5h","window":"5h","remaining_fraction":1.0,"reset_time":"1970-01-01T00:00:00Z"},
-            {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.509,"reset_time":"2026-12-19T21:55:55Z"}
+            {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.685,"reset_time":"2026-12-21T12:00:00Z"}
           ]},
           {"name":"Third Party","buckets":[
-            {"id":"3p-weekly","window":"weekly","remaining_fraction":0.212,"reset_time":"2026-12-19T03:08:17Z"}
+            {"id":"3p-weekly","window":"weekly","remaining_fraction":0.15,"reset_time":"2026-12-16T06:00:00Z"}
           ]}
         ]}}}
         """;
@@ -138,9 +138,9 @@ Test("Antigravity: parses groups and hides epoch reset on unused bucket", () =>
     AssertEqual(true, snap.Windows[0].IsUnused);
     AssertEqual(null, snap.Windows[0].ResetsAt);
     AssertEqual("Gemini · Weekly", snap.Windows[1].Label);
-    AssertEqual(49.1, snap.Windows[1].UsedPercent);
+    AssertEqual(31.5, snap.Windows[1].UsedPercent);
     AssertEqual("Claude & GPT · Weekly", snap.Windows[2].Label);
-    AssertEqual(78.8, snap.Windows[2].UsedPercent);
+    AssertEqual(85.0, snap.Windows[2].UsedPercent);
 });
 
 // ---- CursorProvider ----
@@ -178,7 +178,7 @@ Test("Copilot: parses quota snapshots and skips has_quota=false / unlimited", ()
           "quota_reset_date_utc": "2027-01-01T00:00:00Z",
           "quota_snapshots": {
             "premium_interactions": {"has_quota": false, "unlimited": false, "percent_remaining": 0.0},
-            "chat": {"has_quota": true, "unlimited": false, "percent_remaining": 91.5},
+            "chat": {"has_quota": true, "unlimited": false, "percent_remaining": 62.5},
             "completions": {"has_quota": true, "unlimited": true, "percent_remaining": 100.0}
           }
         }
@@ -190,7 +190,7 @@ Test("Copilot: parses quota snapshots and skips has_quota=false / unlimited", ()
     AssertEqual("Pro", snap.Plan);
     AssertEqual(1, snap.Windows.Count);
     AssertEqual("Chat", snap.Windows[0].Label);
-    AssertEqual(8.5, snap.Windows[0].UsedPercent);
+    AssertEqual(37.5, snap.Windows[0].UsedPercent);
 });
 
 Test("Copilot: a free_limited_copilot SKU is labelled Free although copilot_plan says individual", () =>
@@ -199,7 +199,7 @@ Test("Copilot: a free_limited_copilot SKU is labelled Free although copilot_plan
         {
           "access_type_sku": "free_limited_copilot",
           "copilot_plan": "individual",
-          "quota_snapshots": {"chat": {"has_quota": true, "unlimited": false, "percent_remaining": 91.5}}
+          "quota_snapshots": {"chat": {"has_quota": true, "unlimited": false, "percent_remaining": 62.5}}
         }
         """;
     var baseSnap = new ProviderSnapshot("copilot", ProviderKind.Copilot, "GitHub Copilot", null, "gh CLI", Array.Empty<QuotaWindow>(), null, null);
@@ -210,8 +210,8 @@ Test("Copilot: a free_limited_copilot SKU is labelled Free although copilot_plan
 
 const string t3Good = """{"checkedAt":"2026-12-15T01:00:00Z","windows":[{"id":"weekly","label":"Weekly","usedPercent":19}]}""";
 const string t3Failed = """{"checkedAt":"2026-12-15T01:00:00Z","windows":[],"unavailable":{"reason":"probeFailed","message":"Codex did not answer the usage request."}}""";
-string T3Codex2(string limits) => $$"""{"driver":"codex","instanceId":"codex_plus","displayName":"Codex 2 - Plus","enabled":true,"usageLimits":{{limits}}}""";
-const string t3Codex1 = $$"""{"driver":"codex","instanceId":"codex","displayName":"Codex 1 - Pro","enabled":true,"usageLimits":{{t3Good}}}""";
+string T3Codex2(string limits) => $$"""{"driver":"codex","instanceId":"codex_work","displayName":"Codex 2 - Work","enabled":true,"usageLimits":{{limits}}}""";
+const string t3Codex1 = $$"""{"driver":"codex","instanceId":"codex","displayName":"Codex 1 - Home","enabled":true,"usageLimits":{{t3Good}}}""";
 
 T3ReadResult T3Answer(params string[] accounts)
 {
@@ -224,12 +224,12 @@ Test("T3 Code: an account that is on but has no figures is kept with the reason;
     var found = T3Answer(
         t3Codex1,
         T3Codex2(t3Failed),
-        """{"driver":"codex","instanceId":"codex_api","displayName":"Codex - API","enabled":true,"usageLimits":{"windows":[],"unavailable":{"reason":"unsupported"}}}""",
+        """{"driver":"codex","instanceId":"codex_api","displayName":"Codex API key","enabled":true,"usageLimits":{"windows":[],"unavailable":{"reason":"unsupported"}}}""",
         """{"driver":"claudeAgent","instanceId":"claude_work","displayName":"Claude 2","enabled":true,"installed":false,"auth":{"status":"unknown"}}""",
         """{"driver":"cursor","instanceId":"cursor","displayName":"Grok Build","enabled":true,"auth":{"status":"unauthenticated"}}""",
         """{"driver":"antigravity","instanceId":"antigravity","displayName":"Antigravity","enabled":false,"usageLimits":{"windows":[]}}""").Snapshots;
 
-    AssertEqual("codex: 19, codex:plus: No figures from T3 Code, claude_work: No figures from T3 Code, grokbuild: Not signed in",
+    AssertEqual("codex: 19, codex:work: No figures from T3 Code, claude_work: No figures from T3 Code, grokbuild: Not signed in",
         string.Join(", ", found.Select(s => $"{s.Key}: {(s.HasValidReading ? s.Windows[0].UsedPercent : s.FailureMessage)}")));
 });
 
@@ -240,7 +240,7 @@ Test("T3 Code: a failed check or a stopped T3 Code never drops an account; switc
     string Codex2After(T3ReadResult res)
     {
         usage.ApplyT3Locked(res, settings, false, new List<UsageAlert>(), new List<string>());
-        var s = usage.GetOrderedSnapshots(settings).FirstOrDefault(x => x.Key == "codex:plus");
+        var s = usage.GetOrderedSnapshots(settings).FirstOrDefault(x => x.Key == "codex:work");
         if (s is null) return "gone";
         return $"{(s.HasValidReading ? s.Windows[0].UsedPercent : "none")}{(s.IsStale ? " out of date" : "")} {s.FailureMessage}".Trim();
     }
@@ -262,8 +262,8 @@ Test("T3 Code: accounts Bar Tab can read itself fall back to their CLI when T3 C
     string Covered(params string[] accounts) => string.Join(", ",
         usage.ApplyT3Locked(T3Answer(accounts), settings, false, new List<UsageAlert>(), new List<string>()).Order());
 
-    AssertEqual("codex, codex:plus", Covered(t3Codex1, T3Codex2(t3Failed), claude), "Claude is left to the CLI");
-    AssertEqual("codex:plus", Covered(T3Codex2(t3Failed)), "no Codex figures at all, so the CLI reads the default one");
+    AssertEqual("codex, codex:work", Covered(t3Codex1, T3Codex2(t3Failed), claude), "Claude is left to the CLI");
+    AssertEqual("codex:work", Covered(T3Codex2(t3Failed)), "no Codex figures at all, so the CLI reads the default one");
 });
 
 Test("T3 Code: an account that is turned off stays in Settings under its name and can be turned on again", () =>
@@ -272,20 +272,20 @@ Test("T3 Code: an account that is turned off stays in Settings under its name an
     var settings = new Settings { UseT3CodeSource = true, MultiAccountCodex = false };
     void Answer(params string[] accounts) =>
         usage.ApplyT3Locked(T3Answer(accounts), settings, false, new List<UsageAlert>(), new List<string>());
-    string InSettings() => usage.GetConfigurableProviders(settings).FirstOrDefault(x => x.Key == "codex:plus").Name ?? "not listed";
-    string OnScreen() => usage.GetOrderedSnapshots(settings).FirstOrDefault(x => x.Key == "codex:plus") is { } s
+    string InSettings() => usage.GetConfigurableProviders(settings).FirstOrDefault(x => x.Key == "codex:work").Name ?? "not listed";
+    string OnScreen() => usage.GetOrderedSnapshots(settings).FirstOrDefault(x => x.Key == "codex:work") is { } s
         ? $"{s.Name} {(s.HasValidReading ? s.Windows[0].UsedPercent : "waiting")}" : "no";
 
     Answer(t3Codex1, T3Codex2(t3Good));
-    settings.SetEnabled("codex:plus", false);
-    usage.DropProvider("codex:plus");
-    AssertEqual("Codex 2 - Plus, no", $"{InSettings()}, {OnScreen()}", "just turned off");
+    settings.SetEnabled("codex:work", false);
+    usage.DropProvider("codex:work");
+    AssertEqual("Codex 2 - Work, no", $"{InSettings()}, {OnScreen()}", "just turned off");
     Answer(t3Codex1, T3Codex2(t3Good));
-    AssertEqual("Codex 2 - Plus, no", $"{InSettings()}, {OnScreen()}", "still off after the next check");
-    settings.SetEnabled("codex:plus", true);
-    AssertEqual("Codex 2 - Plus waiting", OnScreen(), "just turned on");
+    AssertEqual("Codex 2 - Work, no", $"{InSettings()}, {OnScreen()}", "still off after the next check");
+    settings.SetEnabled("codex:work", true);
+    AssertEqual("Codex 2 - Work waiting", OnScreen(), "just turned on");
     Answer(t3Codex1, T3Codex2(t3Good));
-    AssertEqual("Codex 2 - Plus 19", OnScreen(), "on again");
+    AssertEqual("Codex 2 - Work 19", OnScreen(), "on again");
     Answer(t3Codex1);
     AssertEqual("not listed, no", $"{InSettings()}, {OnScreen()}", "removed in T3 Code");
 });
@@ -299,7 +299,7 @@ Test("T3 Code: switching the source off removes everything that came from it", (
         settings, false, new List<UsageAlert>(), new List<string>());
     // Everything Bar Tab could read itself is off, so this runs no CLI.
     foreach (string key in new[] { "claude", "cursor", "antigravity" }) settings.SetEnabled(key, false);
-    AssertEqual("codex, codex:plus, grokbuild", string.Join(", ", usage.GetOrderedSnapshots(settings).Select(s => s.Key).Order()), "on");
+    AssertEqual("codex, codex:work, grokbuild", string.Join(", ", usage.GetOrderedSnapshots(settings).Select(s => s.Key).Order()), "on");
 
     settings.UseT3CodeSource = false;
     settings.SetEnabled("codex", false);
@@ -352,7 +352,7 @@ Test("T3 Code: a check gives up when T3 Code opens the connection and then hangs
 
 Test("ProviderSnapshot: failure preserves last valid reading marked stale", () =>
 {
-    var prior = new ProviderSnapshot("claude", ProviderKind.Claude, "Claude", "Ultra", "CLI",
+    var prior = new ProviderSnapshot("claude", ProviderKind.Claude, "Claude", "Pro", "CLI",
         new[] { new QuotaWindow("seven_day", "Weekly", 25, now.AddDays(3)) },
         null, now.AddMinutes(-5));
 
@@ -369,8 +369,8 @@ Test("ProviderSnapshot: DisplayWindow honors pinned bucket and falls back to tig
         new[]
         {
             new QuotaWindow("gemini_5h", "Gemini · 5-hour", 10, now.AddHours(4)),
-            new QuotaWindow("gemini_w", "Gemini · Weekly", 49, now.AddDays(4)),
-            new QuotaWindow("3p_w", "Claude & GPT · Weekly", 79, now.AddDays(4)),
+            new QuotaWindow("gemini_w", "Gemini · Weekly", 30, now.AddDays(4)),
+            new QuotaWindow("3p_w", "Claude & GPT · Weekly", 85, now.AddDays(4)),
         },
         null, now);
 
@@ -383,9 +383,9 @@ Test("ProviderSnapshot: DisplayWindow honors pinned bucket and falls back to tig
 
 Test("Formatters: Short vs Detailed countdowns and Left vs Used labels", () =>
 {
-    var w = new QuotaWindow("w", "Weekly", 9.0, now.AddHours(2).AddMinutes(28));
-    AssertEqual("91% left", Formatters.FormatWindowPercent(w, DisplayMagnitude.Left));
-    AssertEqual("9% used", Formatters.FormatWindowPercent(w, DisplayMagnitude.Used));
+    var w = new QuotaWindow("w", "Weekly", 35.0, now.AddHours(2).AddMinutes(28));
+    AssertEqual("65% left", Formatters.FormatWindowPercent(w, DisplayMagnitude.Left));
+    AssertEqual("35% used", Formatters.FormatWindowPercent(w, DisplayMagnitude.Used));
     AssertEqual("2h", Formatters.FormatCountdown(w.ResetsAt!.Value, now, CountdownStyle.Short));
     AssertEqual("2h 28m", Formatters.FormatCountdown(w.ResetsAt!.Value, now, CountdownStyle.Detailed));
 
@@ -448,10 +448,10 @@ Test("Renderers: all 4 styles x 2 layouts and all 4 flyout tabs render cleanly",
 {
     var sample = new List<ProviderSnapshot>
     {
-        new("claude", ProviderKind.Claude, "Claude", "Ultra", "CLI",
-            new[] { new QuotaWindow("seven_day", "Weekly", 9, now.AddDays(6)) }, null, now),
+        new("claude", ProviderKind.Claude, "Claude", "Pro", "CLI",
+            new[] { new QuotaWindow("seven_day", "Weekly", 35, now.AddDays(6)) }, null, now),
         new("codex", ProviderKind.Codex, "Codex", "Plus", "CLI",
-            new[] { new QuotaWindow("5h", "5-hour", 0, now.AddHours(4)), new QuotaWindow("weekly", "Weekly", 51, now.AddDays(4)) },
+            new[] { new QuotaWindow("5h", "5-hour", 0, now.AddHours(4)), new QuotaWindow("weekly", "Weekly", 60, now.AddDays(4)) },
             new BankedResets(1, now.AddDays(10), CanConsume: true), now),
     };
     var settings = new Settings { AllowUseBankedResets = true };
@@ -493,11 +493,11 @@ Test("Strip: account numbers follow the account, not its place", () =>
     string Numbers(params (string Key, string Name)[] shown) =>
         string.Join(" ", StripRenderer.AccountNumbers(shown.Select(x => Account(x.Key, x.Name)).ToList()));
 
-    AssertEqual("2 0 1", Numbers(("codex:plus", "Codex 2 - Plus"), ("claude", "Claude"), ("codex", "Codex 1 - Pro")), "numbers from the names");
-    AssertEqual("3 2 1", Numbers(("codex:plus", "Codex (Plus)"), ("codex:acct2", "Codex (2)"), ("codex", "Codex")), "CLI names, default first");
-    AssertEqual("1 2", Numbers(("codex", "Codex"), ("codex:plus", "Codex (Plus)")), "and in the other order");
+    AssertEqual("2 0 1", Numbers(("codex:work", "Codex 2 - Work"), ("claude", "Claude"), ("codex", "Codex 1 - Home")), "numbers from the names");
+    AssertEqual("3 2 1", Numbers(("codex:work", "Codex (work)"), ("codex:acct2", "Codex (2)"), ("codex", "Codex")), "CLI names, default first");
+    AssertEqual("1 2", Numbers(("codex", "Codex"), ("codex:work", "Codex (work)")), "and in the other order");
     AssertEqual("1 2", Numbers(("codex:b", "GPT-5 b 2"), ("codex:a", "GPT-5 a 2")), "a number is never shown twice");
-    AssertEqual("0 0", Numbers(("codex:plus", "Codex 2 - Plus"), ("claude", "Claude")), "one account of each needs none");
+    AssertEqual("0 0", Numbers(("codex:work", "Codex 2 - Work"), ("claude", "Claude")), "one account of each needs none");
 });
 
 Test("App mark: receipt with a pink rim, plum body and white bars, grey when muted", () =>
@@ -572,11 +572,11 @@ Test("Pace: a window reset clears samples, and dropping a provider forgets it", 
 Test("Auto bucket: nearly exhausted window wins over a projection; otherwise earliest run-out wins", () =>
 {
     var reset = now.AddDays(3);
-    // Antigravity, 2026-12-15: Gemini Weekly at 1.3% left must stay on the strip.
+    // A weekly limit that is nearly used up must stay on the strip.
     var agy = new ProviderSnapshot("antigravity", ProviderKind.Antigravity, "Antigravity", null, "CLI", new[]
     {
         new QuotaWindow("gemini-5h", "Gemini 5-hour", 0, now.AddHours(4), RunsOutAt: now.AddHours(2)),
-        new QuotaWindow("gemini-weekly", "Gemini Weekly", 98.7, reset),
+        new QuotaWindow("gemini-weekly", "Gemini Weekly", 98, reset),
     }, null, now);
     AssertEqual("gemini-weekly", agy.MostConstrainedWindow?.Id);
 
