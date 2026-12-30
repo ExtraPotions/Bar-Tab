@@ -599,23 +599,59 @@ Test("Pace: stale readings carry no projection", () =>
 
 // ---- Diagnostics ----
 
-Test("Diagnostics: reports version, failures, windows and pace without API keys", () =>
+Test("Diagnostics: reports version, plan, failures, windows and pace, but no keys, account names or T3 Code's own texts", () =>
 {
+    var none = Array.Empty<QuotaWindow>();
     var snaps = new List<ProviderSnapshot>
     {
-        new("claude", ProviderKind.Claude, "Claude", "Ultra", "CLI", new[]
+        new("claude", ProviderKind.Claude, "Claude", "Pro", "CLI", new[]
         {
             new QuotaWindow("weekly", "Weekly", 60, now.AddDays(3), RunsOutAt: now.AddDays(1)),
         }, null, now.AddMinutes(-2)),
-        new ProviderSnapshot("cursor", ProviderKind.Cursor, "Cursor", null, "Local session", Array.Empty<QuotaWindow>(), null, null)
+        new ProviderSnapshot("codex", ProviderKind.Codex, "Codex (someone@example.com)", null, "CLI", none, null, null)
             .WithFailureKeepingReading(ProviderFailureKind.NotSignedIn, "Not signed in"),
+        new ProviderSnapshot("codex:client", ProviderKind.Codex, "Secret client", null, "T3 Code", none, null, null)
+            .WithFailureKeepingReading(ProviderFailureKind.Error, "someone@example.com could not be checked"),
     };
     string text = Diagnostics.Build(snaps, new Settings(), null, now);
     Assert(text.StartsWith($"Bar Tab {UpdateChecker.CurrentVersionString}"), "version line first");
-    Assert(text.Contains("Claude [Ultra] (CLI), checked 2m ago"), "provider line");
+    Assert(text.Contains("Claude [Pro] (CLI), checked 2m ago"), "provider line");
     Assert(text.Contains("Weekly: 60% used, resets") && text.Contains("runs out"), "window with pace");
-    Assert(text.Contains("Failed: NotSignedIn - Not signed in"), "failure line");
+    Assert(text.Contains("Codex 1 (CLI)") && text.Contains("Codex 2 (T3 Code)"), "accounts are numbered");
+    Assert(text.Contains("Failed: NotSignedIn - Not signed in"), "Bar Tab's own reason");
+    Assert(text.Contains("Failed: Error") && !text.Contains("could not be checked"), "T3 Code's text stays out");
+    Assert(!text.Contains("someone") && !text.Contains("client", StringComparison.OrdinalIgnoreCase), "no account names");
     Assert(!text.Contains("key", StringComparison.OrdinalIgnoreCase), "no key material or key labels");
+});
+
+// ---- NativeHttp ----
+
+Test("NativeHttp: a redirect is followed without a key, never with one", () =>
+{
+    using var first = new System.Net.HttpListener();
+    using var other = new System.Net.HttpListener();
+    string Start(System.Net.HttpListener server, Action<System.Net.HttpListenerContext> answer)
+    {
+        int port;
+        using (var free = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
+        {
+            free.Start();
+            port = ((System.Net.IPEndPoint)free.LocalEndpoint).Port;
+        }
+        server.Prefixes.Add($"http://127.0.0.1:{port}/");
+        server.Start();
+        _ = Task.Run(async () => { while (true) { var c = await server.GetContextAsync(); answer(c); c.Response.Close(); } });
+        return $"http://127.0.0.1:{port}/";
+    }
+
+    int arrived = 0;
+    string target = Start(other, _ => Interlocked.Increment(ref arrived));
+    string start = Start(first, c => { c.Response.StatusCode = 302; c.Response.RedirectLocation = target; });
+
+    AssertEqual(302, NativeHttp.SendAsync("GET", start, bearerToken: "k").GetAwaiter().GetResult().StatusCode, "with a key");
+    AssertEqual(0, arrived, "requests at the other address");
+    AssertEqual(200, NativeHttp.SendAsync("GET", start).GetAwaiter().GetResult().StatusCode, "without a key");
+    AssertEqual(1, arrived, "requests at the other address");
 });
 
 // ---- Updater ----

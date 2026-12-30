@@ -13,12 +13,15 @@ internal sealed record NativeHttpResponse(int StatusCode, string Body, bool Time
 // Avoids bundling managed SocketsHttpHandler/SslStream/ClientWebSocket into the Native AOT binary.
 internal static class NativeHttp
 {
+    private const uint WINHTTP_ACCESS_TYPE_NO_PROXY = 1;
     private const uint WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY = 4;
     private const uint WINHTTP_FLAG_SECURE = 0x00800000;
     private const uint WINHTTP_ADDREQ_FLAG_ADD = 0x20000000;
     private const uint WINHTTP_ADDREQ_FLAG_REPLACE = 0x80000000;
     private const uint WINHTTP_QUERY_STATUS_CODE = 19;
     private const uint WINHTTP_QUERY_FLAG_NUMBER = 0x20000000;
+    private const uint WINHTTP_OPTION_REDIRECT_POLICY = 88;
+    private const uint WINHTTP_OPTION_REDIRECT_POLICY_NEVER = 0;
     private const uint WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET = 114;
     private const uint WINHTTP_OPTION_WEB_SOCKET_CLOSE_TIMEOUT = 115;
     private const int ERROR_WINHTTP_TIMEOUT = 12002;
@@ -48,6 +51,10 @@ internal static class NativeHttp
         return Task.Run(() => SendSync("GET", url, null, null, null, timeoutMs, ct, maxBytes), ct);
     }
 
+    // A call to this PC (T3 Code, with its token) never goes through a proxy.
+    private static IntPtr OpenSession(string host) => WinHttpOpen($"BarTab/{UpdateChecker.CurrentVersionString}",
+        host == "127.0.0.1" ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null, null, 0);
+
     private static NativeHttpResponse SendSync(
         string method,
         string url,
@@ -65,8 +72,7 @@ internal static class NativeHttp
         IntPtr session = IntPtr.Zero, connect = IntPtr.Zero, request = IntPtr.Zero;
         try
         {
-            session = WinHttpOpen($"BarTab/{UpdateChecker.CurrentVersionString}",
-                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null, null, 0);
+            session = OpenSession(uri.Host);
             if (session == IntPtr.Zero) return new NativeHttpResponse(0, "", false, true);
 
             WinHttpSetTimeouts(session, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
@@ -82,6 +88,11 @@ internal static class NativeHttp
             {
                 try { if (request != IntPtr.Zero) WinHttpCloseHandle(request); } catch { }
             });
+
+            // Windows sends our own headers on to wherever a redirect points, but a key belongs to one host only.
+            uint never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+            if (!string.IsNullOrEmpty(bearerToken) && !WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, ref never, sizeof(uint)))
+                return new NativeHttpResponse(0, "", false, true);
 
             var hdrs = new StringBuilder();
             hdrs.Append("Accept: application/json\r\n");
@@ -157,8 +168,7 @@ internal static class NativeHttp
             IntPtr session = IntPtr.Zero, connect = IntPtr.Zero, request = IntPtr.Zero, ws = IntPtr.Zero;
             try
             {
-                session = WinHttpOpen($"BarTab/{UpdateChecker.CurrentVersionString}",
-                    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null, null, 0);
+                session = OpenSession(host);
                 if (session == IntPtr.Zero) return null;
                 WinHttpSetTimeouts(session, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
 

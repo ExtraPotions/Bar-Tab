@@ -4,7 +4,8 @@ using System.Text;
 namespace BarTab;
 
 // Builds a plain-text status report from what Bar Tab holds in memory, for pasting into an issue.
-// It never includes API keys or tokens, and nothing is written to disk.
+// An issue is public: API keys and tokens never go in, accounts are numbered because their names are the user's own,
+// and T3 Code's own error texts stay out because they can say anything. Nothing is written to disk.
 internal static class Diagnostics
 {
     public static string Build(IReadOnlyList<ProviderSnapshot> snapshots, Settings settings, string? t3Error, DateTimeOffset now)
@@ -19,14 +20,17 @@ internal static class Diagnostics
             $"{(settings.BackgroundRefresh ? $"{settings.BackgroundIntervalMinutes}m" : "off")}");
         sb.AppendLine();
 
-        foreach (var s in snapshots)
+        int[] numbers = StripRenderer.AccountNumbers(snapshots);
+        for (int i = 0; i < snapshots.Count; i++)
         {
+            var s = snapshots[i];
+            string name = Formatters.DefaultName(s.Kind) + (numbers[i] > 0 ? $" {numbers[i]}" : "");
             string plan = string.IsNullOrWhiteSpace(s.Plan) ? "" : $" [{s.Plan}]";
             string age = s.CheckedAt is null ? "never checked" : $"checked {Formatters.FormatAge(s.CheckedAt, now).ToLowerInvariant()}";
             string state = s.IsRefreshing ? ", refreshing" : "";
-            sb.AppendLine($"{s.Name}{plan} ({s.Source}), {age}{state}");
+            sb.AppendLine($"{name}{plan} ({s.Source}), {age}{state}");
             if (s.FailureKind != ProviderFailureKind.None)
-                sb.AppendLine($"  {(s.IsStale ? "Out of date" : "Failed")}: {s.FailureKind} - {s.FailureMessage ?? "no message"}");
+                sb.AppendLine($"  {(s.IsStale ? "Out of date" : "Failed")}: {s.FailureKind}{(s.Source == "T3 Code" ? "" : $" - {s.FailureMessage ?? "no message"}")}");
             foreach (var w in s.Windows)
             {
                 string reset = Formatters.FormatResetLine(w, now, CountdownStyle.Detailed) ?? "no reset time";
